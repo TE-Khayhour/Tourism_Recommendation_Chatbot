@@ -15,7 +15,7 @@ def next_question(preferences: UserPreferences) -> str:
         return QUESTIONS[field]
     return (
         "Your preferences are ready! Review your trip summary below. "
-        "Attraction recommendations will be available once the verified catalogue and ranking model are connected. "
+        "The demo results below now use your preferences with a fictional catalogue. "
         "To change an answer, type edit destination, edit interests, edit budget, or edit time."
     )
 

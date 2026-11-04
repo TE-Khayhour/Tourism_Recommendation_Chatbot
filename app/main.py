@@ -6,11 +6,13 @@ import sys
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from components import render_recommendations
 from tourism_chatbot.chatbot.conversation import welcome
 from tourism_chatbot.chatbot.preferences import FIELDS, next_missing
 from tourism_chatbot.schemas import UserPreferences
-from tourism_chatbot.service import handle_message
+from tourism_chatbot.service import handle_message, recommend_demo
 
 st.set_page_config(page_title="Explore Cambodia", page_icon="🌿", layout="centered")
 
@@ -37,7 +39,7 @@ with st.sidebar:
 
 st.title("Where will curiosity take you?")
 st.write("Tell us what you enjoy, and build your Cambodia travel preferences.")
-st.info("Preference preview · This version collects your answers. Attraction recommendations are not connected yet.")
+st.info("Development demo · Results use fictional attractions and category matching. Real data and trained models are not connected yet.")
 
 if message := st.chat_input("Type your answer here…", max_chars=500):
     st.session_state.messages.append({"role": "user", "content": message})
@@ -61,3 +63,7 @@ if next_missing(preferences) is None:
         left.metric("Admission budget / person", f"${preferences.admission_budget_usd:,.2f}")
         right.metric("Available visit time", f"{preferences.available_time_minutes} min")
         st.caption("Budget covers admission to an individual attraction. Time covers the visit, excluding travel.")
+
+    st.divider()
+    st.subheader("Demo recommendations for you")
+    render_recommendations(recommend_demo(preferences))
