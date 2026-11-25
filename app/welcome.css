@@ -1,0 +1,93 @@
+.explore-intro {
+    padding: 1.25rem 0 0.8rem;
+    text-align: center;
+}
+
+.explore-intro h1 {
+    font-size: clamp(2.15rem, 4.5vw, 3rem);
+    padding: 0;
+    margin-bottom: 0.55rem;
+    letter-spacing: -0.04em;
+}
+
+.explore-intro .explore-tagline {
+    font-size: 1.125rem;
+    font-weight: 600;
+    margin: 0 0 0.75rem;
+}
+
+.explore-intro > p:last-child {
+    margin: 0 auto;
+    max-width: 35rem;
+    line-height: 1.6;
+}
+
+.st-key-welcome-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: 0.75rem;
+}
+
+.st-key-welcome-cards button {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    justify-items: stretch;
+    text-align: left;
+    min-height: 7rem;
+    padding: 0.8rem 1rem;
+    border-radius: 0.75rem;
+    border-color: color-mix(in srgb, currentColor 24%, transparent);
+    background: color-mix(in srgb, var(--st-background-color, #fcfaf5) 92%, white);
+}
+
+.st-key-welcome-cards button > div {
+    justify-content: flex-start;
+}
+
+.st-key-welcome-cards button p {
+    font-size: 1rem;
+    text-align: left;
+    white-space: normal;
+    width: 100%;
+    margin-inline: 0;
+}
+
+.st-key-welcome-cards button strong {
+    display: block;
+    color: var(--st-primary-color, #24705c);
+    margin-bottom: 0.4rem;
+}
+
+.st-key-welcome-cards button:hover {
+    color: var(--st-text-color, #233a31);
+    border-color: var(--st-primary-color, #24705c);
+    background: var(--st-secondary-background-color, #eef2eb);
+}
+
+.st-key-chat-disclaimer [data-testid="stCaptionContainer"],
+.st-key-chat-disclaimer p {
+    text-align: center;
+    color: #53675c;
+}
+
+.st-key-explore-sidebar h2 {
+    font-size: 1.45rem;
+    padding-bottom: 0.15rem;
+}
+
+.st-key-explore-sidebar hr {
+    margin: 0.65rem 0;
+}
+
+@media (max-width: 640px) {
+    .explore-intro {
+        padding-top: 0.5rem;
+        padding-bottom: 0.35rem;
+    }
+
+    .st-key-welcome-cards button {
+        min-height: 5.5rem;
+        padding-block: 0.55rem;
+    }
+}

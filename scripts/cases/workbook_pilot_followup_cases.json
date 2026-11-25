@@ -1,0 +1,11 @@
+{
+  "01-highlights": ["What are the must-visit attractions in Phnom Penh?"],
+  "02-history": ["Recommend 3 historical attractions in Siem Reap."],
+  "03-nature": ["I want somewhere peaceful to relax and enjoy nature in Kampot."],
+  "04-admission": ["I'm an international tourist. Recommend 5 attractions in Phnom Penh with a total admission budget of $20."],
+  "05-private-room": ["Find me a private hotel room in Siem Reap for under $30 per night."],
+  "06-khmer-food": ["Where can I enjoy traditional Khmer food in Phnom Penh with a budget of $10 per person?"],
+  "07-one-day": ["Recommend 6 attractions in Phnom Penh for one day with a budget of $100.", "International visitors"],
+  "08-temples": ["I only have 4 hours in Siem Reap and want to explore ancient Khmer temples."],
+  "09-trip-budget": ["Plan a two-day trip to Kampot, including attractions, accommodation, and restaurants, with a budget of $150."]
+}

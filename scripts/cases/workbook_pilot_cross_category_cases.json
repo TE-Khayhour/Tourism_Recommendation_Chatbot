@@ -1,0 +1,36 @@
+{
+  "solo-hostel": ["I'm a solo backpacker visiting Siem Reap. Find a hostel under $10 per night."],
+  "riverside-resort": ["Recommend a peaceful riverside resort in Kampot."],
+  "family-stay": ["I'm travelling with my family of four. Find accommodation in Kep under $80 per night."],
+  "private-no-dorm": ["Find a private room in Battambang. I don't want to stay in a dormitory."],
+  "vegan-restaurants": ["Find vegan-friendly restaurants in Siem Reap."],
+  "local-street-food": ["I want cheap local street food in Battambang rather than expensive restaurants."],
+  "breakfast": ["Recommend somewhere to have breakfast in Kampot."],
+  "khmer-no-western": ["I prefer Khmer food and don't want Western restaurants in Phnom Penh."],
+  "meal-cap": ["Where can I enjoy traditional Khmer food in Siem Reap for under $10 per person?"],
+  "continuous-switch": [
+    "Recommend 3 temples for an international visitor in Siem Reap in 4 hours for $45 total admission.",
+    "Find a hostel under $10 per night.",
+    "Find vegan restaurants under $8 per person.",
+    "What about attractions again?",
+    "Find places to eat in Battambang instead.",
+    "Find me a hostel there.",
+    "Reset conversation",
+    "Recommend attractions in Phnom Penh."
+  ],
+  "shared-pass": ["Recommend three temples in Siem Reap for international visitors."],
+  "shared-pass-three-covered": ["I'm interested in ancient Khmer architecture in Siem Reap."],
+  "activity-exclusion": ["Find nature attractions in Kampot, but no swimming."],
+  "explicit-bed-rate": ["Find a shared dorm bed in Kampot under $12 per bed."],
+  "explicit-dish-rate": ["Show me seafood dinner in Kep under $8 per dish."],
+  "private-two-travellers": ["We are two travellers. Find a private room under $40 per room in Kampong Cham."],
+  "no-vegan-match": ["Find vegan seafood restaurants for breakfast in Kep."],
+  "visit-and-meal-hours": [
+    "Find attractions in Phnom Penh on Monday from 09:00 to 10:00.",
+    "Find Khmer dinner under $13 per person.",
+    "Find dinner on Friday at 7 pm.",
+    "What about attractions again?"
+  ],
+  "no-private-room-under-cap": ["Find a private room at a hostel in Kampot under $15 per room."],
+  "breakfast-elsewhere": ["Show me a street-food breakfast in Siem Reap."]
+}

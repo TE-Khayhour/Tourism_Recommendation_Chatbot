@@ -1,0 +1,18 @@
+{
+  "phnom-penh-one-day": ["Plan a one-day trip to Phnom Penh."],
+  "siem-reap-history": ["Plan a two-day trip to Siem Reap. I'm an international visitor interested in history and ancient temples."],
+  "kampot-mixed": ["Plan a three-day trip to Kampot, including attractions, accommodation and local food."],
+  "kep-weekend": ["Plan a relaxing weekend in Kep for two people. I prefer nature, seafood and peaceful accommodation."],
+  "battambang-budget": ["Plan a two-day trip to Battambang with a total budget of $100, including accommodation, food and attractions."],
+  "phnom-penh-six": ["Plan a one-day trip to Phnom Penh with six attractions, including lunch and rest time."],
+  "progressive": [
+    "Plan a one-day trip to Phnom Penh.",
+    "I prefer historical and cultural attractions.",
+    "I'm an international visitor.",
+    "My total admission budget is $20.",
+    "Allow 45 minutes per attraction, with lunch and rest breaks.",
+    "Make it a more relaxed itinerary.",
+    "Plan a new weekend trip to Kep. I prefer nature.",
+    "What if I go to Kampot instead?"
+  ]
+}

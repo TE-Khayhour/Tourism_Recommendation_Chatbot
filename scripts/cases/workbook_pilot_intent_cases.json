@@ -1,0 +1,15 @@
+{
+  "conversation": [
+    "I'm planning to visit Phnom Penh.",
+    "I prefer historical and cultural attractions.",
+    "I'm an international visitor and my budget is $20.",
+    "I only have 4 hours. Recommend 3 attractions.",
+    "Actually, I don't want to visit museums.",
+    "What if I increase my budget to $50?",
+    "What if I go to Siem Reap instead?"
+  ],
+  "multiple-exclusions": ["I don't like shopping malls or museums. Recommend 3 attractions in Phnom Penh."],
+  "walking-limit": ["I'm travelling with my parents who cannot walk for too long. What places can we visit in Phnom Penh?"],
+  "difficult-past": ["Where can I learn about Cambodia's difficult past in Phnom Penh?"],
+  "ancient-architecture": ["I'm interested in ancient Khmer architecture in Siem Reap."]
+}

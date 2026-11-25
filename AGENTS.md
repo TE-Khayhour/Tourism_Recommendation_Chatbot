@@ -3,13 +3,11 @@
 ## Purpose and scope
 
 Build a personalized tourism recommendation chatbot for Cambodia for an ML
-course. Prioritize dataset quality, reproducible model comparison, and fair
-evaluation alongside a usable conversational interface.
-
-The initial research plan compares category matching, Logistic Regression, and
-Random Forest for attraction ranking. Nationwide coverage, itinerary planning,
-transport guidance, and total trip costs are proposed extensions; do not treat
-them as confirmed requirements unless the team explicitly adopts them.
+course. Use pretrained Sentence-BERT to rank workbook records and local RAG to
+explain selected results using workbook facts. Cover attractions,
+accommodations, and food places across the workbook's 10 destinations.
+Prioritize dataset quality, reproducible relevance and grounding checks, and a
+usable conversational interface.
 
 All team members may contribute across the project. Read README.md and the
 relevant implementation before making changes. Keep progress and implemented
@@ -30,7 +28,7 @@ feature descriptions in README.md rather than duplicating them here.
 - Prefer readable Python, clear names, and small changes appropriate to the task.
 - Reuse existing functions and avoid unnecessary dependencies or abstractions.
 - Validate missing, invalid, and unsupported inputs with useful user messages.
-- Keep training and inference feature preparation consistent.
+- Keep evaluation and application ranking rules consistent.
 - Move reusable notebook logic into src/ when the application needs it.
 - Record new dependencies in requirements.txt.
 - Run relevant tests after behavior changes and report any checks not completed.
@@ -46,22 +44,16 @@ feature descriptions in README.md rather than duplicating them here.
   from travel time. Make units explicit at data and application boundaries.
 - Clearly label sample and synthetic data as development data. Never present
   synthetic ratings as real participant responses or evidence of model quality.
-- Use anonymous participant IDs for joining and splitting, not predictive inputs.
-- Keep all records from one participant in a single dataset split.
-- Fit preprocessing on training data, select settings on validation data, and
-  reserve test data for final evaluation.
-- Compare ranking methods with identical inputs, eligibility filters, and
-  candidate pools. Do not treat unrated attractions as negative labels.
-- For the initial protocol, ratings 4-5 are relevant, ratings 1-3 are not rated
-  relevant, and missing/unsure ratings are excluded from training labels.
-- Report Precision@3 with its eligibility definition and evaluation coverage;
-  do not silently score participants with fewer than three eligible rated items
-  using a different denominator.
-- Preserve dataset versions, participant splits, random seeds, model settings,
-  and preprocessing artifacts so experiments can be reproduced.
-- The language model may interpret requests and explain results using verified
-  facts. Ranking scores must come from the selected recommendation method.
-- Report actual findings, including when the baseline outperforms learned models.
+- Evaluate ranking relevance against labelled requests or anonymous participant
+  feedback. Treat missing or unsure ratings as unjudged.
+- If reporting Precision@3, keep the denominator fixed at three, define
+  eligibility, and report coverage. Record the workbook version, queries,
+  candidate rules, ranking settings, and model revisions.
+- Check that displayed explanation claims are supported by the workbook record
+  selected for that result. Record skipped generations as well as grounding
+  failures. The explanation model must not change the ranking.
+- Distinguish integration tests and small model spot checks from participant
+  evaluation, and report the limitations of each.
 
 ## Secrets and generated files
 

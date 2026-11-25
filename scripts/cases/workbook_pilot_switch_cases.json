@@ -1,0 +1,38 @@
+{
+  "continuous-switches": [
+    "I'm a solo backpacker visiting Siem Reap. Find a hostel under $10 per night.",
+    "Recommend a peaceful riverside resort in Kampot.",
+    "I'm travelling with my family of four. Find accommodation in Kep under $80 per night.",
+    "Find Khmer restaurants in Phnom Penh for under $10 per person.",
+    "I'm interested in ancient Khmer architecture in Siem Reap.",
+    "What about food again?"
+  ],
+  "new-property": [
+    "I'm a solo backpacker visiting Siem Reap. Find a hostel under $10 per night.",
+    "Recommend a peaceful riverside resort in Kampot.",
+    "Under $90 per room instead."
+  ],
+  "new-party": [
+    "I'm a solo backpacker visiting Siem Reap. Find a dorm bed at a hostel for one under $10 per night.",
+    "I'm travelling with my family of four now. Find accommodation in Kep under $80 per night."
+  ],
+  "architecture-after-food": [
+    "Find Khmer restaurants in Phnom Penh for under $10 per person.",
+    "I'm interested in ancient Khmer architecture in Siem Reap.",
+    "What about food again?"
+  ],
+  "ambiguous-property-budget": [
+    "Find a hostel in Kampot under $15 per night.",
+    "What about resorts?",
+    "No budget limit"
+  ],
+  "ambiguous-party-budget": [
+    "I'm travelling solo. Find a hostel under $10 per bed in Siem Reap.",
+    "We are now a group of four.",
+    "$90 per room"
+  ],
+  "explicit-carryover": [
+    "Find a hostel in Kampot under $75 per room.",
+    "What about resorts with the same budget?"
+  ]
+}
