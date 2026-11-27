@@ -90,6 +90,34 @@ class ActivityRequestsTests(unittest.TestCase):
         self.assertTrue(any("Optional evening sightseeing · Lit Monument" in note for note in result.notes))
         self.assertTrue(any("limited coverage" in note for note in result.notes))
 
+    def test_snorkeling_requires_activity_evidence_and_respects_island_location(self):
+        mainland = attraction("Coastal Reef", "Kep", "Beach & Coastline", "Snorkeling reef near the ferry for Turtle Island.")
+        offshore = replace(mainland, attraction_id="offshore", name="Sheltered Cove", area="Koh Turtle",
+                           description="The sheltered coral reef offers snorkelling.")
+        swim_only = replace(offshore, attraction_id="swimming", name="Shallow Bay",
+                            description="Visitors can swim in shallow waters.")
+        prohibited = replace(offshore, attraction_id="protected", name="Protected Reef",
+                             description="Snorkeling is prohibited.")
+        harbor = replace(mainland, attraction_id="harbor", name="Provincial Harbor", destination="Koh Kong",
+                         area="Koh Kong", district="Koh Kong")
+        self.catalogue = Catalogue([mainland, offshore, swim_only, prohibited, harbor], [], [])
+
+        request, result = self.submit("Where can we snorkel in Kep?")
+        self.assertEqual(request.activity, "snorkeling")
+        self.assertEqual(result.attractions, [mainland, offshore])
+        for query in ("Show island snorkeling spots in Kep.",
+                      "On an island in Kep, where could we use our masks to look beneath the water?"):
+            with self.subTest(query=query):
+                request, result = self.submit(query)
+                self.assertEqual(request.activity, "snorkeling")
+                self.assertEqual(result.attractions, [offshore])
+        _, result = self.submit("Show island snorkeling spots in Koh Kong.")
+        self.assertFalse(result.attractions)
+
+    def test_mask_without_underwater_context_does_not_trigger_snorkeling(self):
+        request, _ = self.submit("Find museum exhibits with ceremonial masks in Phnom Penh.")
+        self.assertNotEqual(request.activity, "snorkeling")
+
     def test_sunset_sunrise_and_show_evidence_use_correct_fields(self):
         request, result = self.submit("Where can I watch the sunset in Siem Reap?")
         self.assertEqual(result.attractions, [self.sunset_label, self.sunset_text])

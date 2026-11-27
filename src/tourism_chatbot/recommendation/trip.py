@@ -1,21 +1,22 @@
 """Filter and rank the workbook records for a parsed trip request."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from collections import Counter
 import math
 import re
 
 from tourism_chatbot.catalogue import Accommodation, Catalogue, CataloguePlace, FoodPlace
+from tourism_chatbot.chatbot.explanations import collection_lookup, collection_match
 from tourism_chatbot.chatbot.intent import (
     ACTIVITY_HOURS, ACTIVITY_TYPES, CUISINE_TYPES, DORMITORY, EXCLUSION_TYPES, QUIET, STAY_ENVIRONMENTS,
 )
 from tourism_chatbot.chatbot.engine import MAX_ATTRACTION_STOPS, PlaceSearch, TripRequest, _distance, attraction_count, select_places
 from tourism_chatbot.recommendation.activities import (
-    ACTIVITY_QUERIES, FLEXIBLE_ACTIVITIES, PERFORMANCE_ACTIVITIES, activity_matches, broad_activity_group,
-    separate_activity_hours, venue_group,
+    ACTIVITY_QUERIES, FLEXIBLE_ACTIVITIES, ISLAND_LOCATION_REQUEST, PERFORMANCE_ACTIVITIES, activity_matches,
+    broad_activity_group, island_location, separate_activity_hours, venue_group,
 )
 from tourism_chatbot.recommendation.itinerary import (
-    ScheduledVisit, fit_visit, food_is_open, lunch_break, schedule_visits, visit_window,
+    ScheduledVisit, experience_window, fit_visit, food_is_open, lunch_break, schedule_visits, visit_window,
 )
 from tourism_chatbot.recommendation.semantic import SemanticRanker, matches_kind, rank_highlights, requested_attraction_kind
 
@@ -54,6 +55,7 @@ class TripResults:
     trip_budget_note: str = ""
     same_day_admission: dict[str, float | None] = field(default_factory=dict)
     stay_budget_units: dict[Accommodation, str] = field(default_factory=dict)
+    stay_estimates: dict[Accommodation, str] = field(default_factory=dict)
 
 
 def admission(place: CataloguePlace, visitor: str) -> float | None:
@@ -95,6 +97,14 @@ def _stay_price_range(stay, unit):
     if stay.price_unit == f"per_{unit}":
         return stay.min_price_usd, stay.max_price_usd
     return None, None
+
+
+def _stay_cost_range(stay, unit, nights, guests):
+    if not nights or (unit == "bed" and not guests):
+        return None, None
+    units = guests if unit == "bed" else 1
+    return tuple(round(value * nights * units, 2) if value is not None else None
+                 for value in _stay_price_range(stay, unit))
 
 
 def _budget_candidates(result, section, records, search, price_range):
@@ -264,8 +274,9 @@ def _affordable_order(records, price_range, price_unit, price_level):
     ))
 
 
-def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRequest) -> TripResults:
+def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRequest, *, previous_attractions=()) -> TripResults:
     result = TripResults()
+    combined_budget = request.trip_budget is not None and len(request.sections) > 1
     if request.children:
         result.notes.append(
             "Listed prices apply to the ticket categories shown. Child fares and age restrictions vary by venue; "
@@ -289,6 +300,7 @@ def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRe
         kind = request.kind or requested_attraction_kind(search.query)
         activity = request.activity or ("quiet setting" if re.search(rf"\b(?:{QUIET})\b", search.query, re.I) else "")
         start, end = request.start_minute, request.end_minute
+        island_only = bool(ISLAND_LOCATION_REQUEST.search(search.query))
         late_window = (start is not None and (start >= 17 * 60 or (start < 6 * 60 and end is not None and end <= 6 * 60)))
         history_interest = bool(HISTORICAL_INTEREST.search(search.query))
         if not (activity or kind or history_interest) and late_window:
@@ -325,6 +337,7 @@ def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRe
         allowed = [
             place for place in local_attractions
             if attraction_allowed(place, request)
+            and (not island_only or island_location(place))
             and (search.budget != 0 or request.visitor
                  or (place.admission_price_local_usd == place.admission_price_foreign_usd == 0))
         ]
@@ -345,6 +358,8 @@ def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRe
             )
             and not (request.days and (late_window or activity in ACTIVITY_HOURS) and separate_activity_hours(place))
         ]
+        if not request.wants_plan and collection_lookup(search.query):
+            eligible = [place for place in eligible if collection_match(search.query, place.description)]
         candidates = _budget_candidates(
             result, "attractions", eligible, search, lambda place: (admission(place, request.visitor),) * 2,
         )
@@ -399,10 +414,30 @@ def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRe
             )
 
         if request.days:
-            result.plan = schedule_visits(places, request, within_total, highlights=broad_sightseeing)
+            if combined_budget and request.visitor and broad_sightseeing:
+                places.sort(key=lambda place: admission(place, request.visitor) is None)
+            named = _named_anchors(local_attractions, search.query)
+            preferred = tuple(dict.fromkeys((*previous_attractions, *named)))
+            planning_request = (replace(request, stops=min(request.stops or len(previous_attractions), len(previous_attractions)))
+                                if previous_attractions else request)
+            result.plan = schedule_visits(
+                places, planning_request, within_total, highlights=broad_sightseeing, preferred=preferred,
+            )
             selected = {visit.place for day in result.plan for visit in day}
             result.attractions = [place for place in places if place in selected]
             groups = [[visit.place for visit in day] for day in result.plan]
+            if any(experience_window(place.description) for place in selected):
+                result.notes.append(
+                    "Some listings mention dawn or dusk experiences. Times in the plan are estimates. "
+                    "Confirm the exact experience time and venue access for your date."
+                )
+            if omitted := [place.name for place in preferred if place not in selected]:
+                result.notes.append(
+                    f"I couldn’t schedule {', '.join(omitted)} under this request. "
+                    "Eligibility, listed hours, visit duration, transfers or the admission cap limit the plan."
+                )
+                if previous_attractions and any(place not in previous_attractions for place in selected):
+                    result.notes.append("The itinerary shows feasible alternatives for omitted stops.")
         elif request.admission_total and search.budget is not None:
             # Without visit days, price each visit separately to avoid assuming a pass discount.
             result.attractions = _select_with_total_limit(places, request, search)
@@ -536,9 +571,13 @@ def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRe
             and _stay_matches(stay, search, guests)
         ]
         units = {stay: _stay_price_unit(stay, search, guests) for stay in eligible}
-        stays = _budget_candidates(
-            result, "accommodations", eligible, search, lambda stay: _stay_price_range(stay, units[stay]),
-        )
+        def stay_price(stay):
+            unit = units[stay]
+            if search.stay_budget_basis == "stay":
+                return _stay_cost_range(stay, unit, request.nights, 1 if search.stay_budget_per_unit else guests)
+            return _stay_price_range(stay, unit)
+
+        stays = _budget_candidates(result, "accommodations", eligible, search, stay_price)
         if search.budget is not None and (guests or 0) > 1:
             statuses = result.budget_statuses["accommodations"]
             for stay in stays:
@@ -552,7 +591,7 @@ def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRe
             result.stay_budget_units = {stay: units[stay] for stay in stays}
         result.candidates["accommodations"] = stays
         ranked = ranker.rank(stays, search.query or "places to stay")
-        if search.affordable and search.budget is None:
+        if (search.affordable or combined_budget) and search.budget is None:
             ranked = _affordable_order(
                 ranked, lambda stay: _stay_price_range(stay, units[stay]), units.__getitem__, lambda stay: stay.price_tier,
             )
@@ -565,6 +604,17 @@ def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRe
         if search.budget is not None:
             ranked.sort(key=lambda stay: result.budget_statuses["accommodations"][stay] != "confirmed")
         result.accommodations = ranked[:search.count or 3]
+        if request.nights:
+            for stay in result.accommodations:
+                unit = units[stay]
+                low, high = _stay_cost_range(stay, unit, request.nights, guests)
+                if low is not None and high is not None:
+                    amount = f"${low:g}" if low == high else f"${low:g}–${high:g}"
+                    occupancy = f"{guests} beds" if unit == "bed" else "one shared room" if (guests or 0) > 1 else "one room"
+                    result.stay_estimates[stay] = (
+                        f"{amount} for {request.nights} {'night' if request.nights == 1 else 'nights'} "
+                        f"using {occupancy}. Confirm the rate for your party."
+                    )
         if not result.accommodations:
             result.empty.append("accommodations")
             if guests:
@@ -596,7 +646,7 @@ def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRe
             unmatched_units = sum(place.price_unit not in {"per_person", "per_dish"} for place in eligible)
             if unmatched_units:
                 result.notes.append(f"{unmatched_units} food listings have an unknown or unsupported price unit.")
-            if unit == "person" and not food:
+            if unit == "person":
                 dish_prices = {
                     place: place.min_price_usd if place.min_price_usd is not None else place.max_price_usd
                     for place in eligible if place.price_unit == "per_dish"
@@ -613,8 +663,7 @@ def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRe
                 result.food_alternatives = ranked_dishes[:search.count or 3]
                 if result.food_alternatives:
                     result.notes.append(
-                        "No comparable per-person meal price fits the stated limit. The conditional alternatives "
-                        "have individual dishes with listed prices below or within the limit. "
+                        "The conditional alternatives have individual dishes with listed prices below or within the limit. "
                         "Individual dish prices cannot establish the total cost of a meal."
                     )
                 unavailable = sum(price is None for price in dish_prices.values())
@@ -638,7 +687,7 @@ def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRe
             ranked.sort(key=lambda place: place.district.casefold() not in districts)
         if search.budget is not None:
             ranked.sort(key=lambda place: result.budget_statuses["food"][place] != "confirmed")
-        elif search.affordable:
+        elif search.affordable or combined_budget:
             ranked = _affordable_order(
                 ranked, lambda place: (place.min_price_usd, place.max_price_usd),
                 lambda place: place.price_unit, lambda place: place.price_level,
@@ -664,14 +713,37 @@ def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRe
     for section, records in (("accommodations", result.accommodations), ("food", result.food)):
         if section in request.sections and (count := request.searches[section].count) and len(records) < count:
             result.notes.append(f"I found {len(records)} of the {count} requested {section} matches in the workbook.")
-    if request.trip_budget is not None and len(request.sections) > 1:
+    if combined_budget:
         bound = "under" if request.strict_trip_budget else "up to"
+        price = result.admission_totals.get(request.visitor)
+        known = ""
+        incomplete = price is None
+        if incomplete and request.visitor and result.attractions:
+            priced_days = [[visit.place for visit in day if admission(visit.place, request.visitor) is not None]
+                           for day in result.plan] if result.plan is not None else [
+                               [place for place in result.attractions if admission(place, request.visitor) is not None]
+                           ]
+            if any(priced_days):
+                price = admission_total(priced_days, request.visitor)
+        if price is not None and request.travellers and not request.children:
+            group = round(price * request.travellers, 2)
+            balance = round(request.trip_budget - group, 2)
+            if incomplete:
+                known = f" Known admission subtotal for {request.travellers} · ${group:g}. Some selected stops lack a price."
+                if balance >= 0:
+                    known += f" At most ${balance:g} remains after the known subtotal and before unpriced costs."
+            else:
+                known = f" Estimated admission for {request.travellers} · ${group:g}."
+            if not incomplete and balance >= 0:
+                known += f" ${balance:g} remains before lodging, food, transport and other expenses."
+            elif balance < 0:
+                known += f" Admission alone is ${-balance:g} over the overall budget."
         result.trip_budget_note = (
-            f"Trip budget · {bound} ${request.trip_budget:g}. A combined estimate is unavailable. "
-            "Admission is priced per visitor and depends on the ticket category and party size. "
-            "Lodging needs the number of rooms or dorm beds, the number of nights, and a verified nightly rate. "
+            f"Trip budget · {bound} ${request.trip_budget:g}.{known} "
+            "A combined estimate is unavailable. No category caps were assumed for the overall amount. "
+            "Lodging estimates need a suitable room or available beds at the listed rate. "
             "Food needs a meal count and, for per-dish listings, the number of dishes. "
-            "Set aside separate amounts for transport, taxes, and optional fees."
+            "Allow for transport, taxes and optional fees. You can set separate caps for admission, lodging and meals."
         )
     return result
 

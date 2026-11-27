@@ -17,6 +17,9 @@ RECREATION = (
 )
 PERFORMANCE_ACTIVITIES = {"circus", "performance"}
 FLEXIBLE_ACTIVITIES = {"photography", "landscape photography", "scenic sightseeing", "quiet setting", "relaxation", "recreation"}
+ISLAND_LOCATION_REQUEST = re.compile(
+    r"\b(?:on\s+(?:an?\s+|the\s+)?islands?|island[ -](?:snorkel\w*|attractions?|sights?|spots?))\b", re.I,
+)
 
 EVIDENCE = {
     **ACTIVITY_TYPES,
@@ -45,12 +48,20 @@ CONTEXT = {
 }
 
 ACTIVITY_QUERIES = {
+    "snorkeling": "Snorkeling, coral reefs and underwater viewing.",
     "evening activities": "Evening things to do: indoor shopping and leisure, night markets, waterfront walks, illuminated landmarks, performances and recreation.",
     "photography": "Scenic photography, landscape features, viewpoints and distinctive views.",
     "landscape photography": "Landscape photography: waterfalls, mountains, coastal scenery, forest views and viewpoints.",
     "recreation": "Fun things to do: entertainment, sports, family recreation, shopping and visitor activities.",
     "indoor activities": "Indoor visitor activities: shopping malls, entertainment venues, galleries and exhibitions.",
 }
+
+
+def island_location(place):
+    """Use location and type fields. Island references in descriptions may be ferry destinations."""
+    location = re.sub(rf"\b{re.escape(place.destination)}\b", "", f"{place.area}, {place.district}", flags=re.I)
+    return bool(re.search(r"\b(?:islands?|archipelago)\b", f"{location}, {place.sub_category}", re.I)
+                or re.search(r"\bkoh\s+[^\W\d_]", location, re.I))
 
 
 def activity_evidence(place, activity):

@@ -11,14 +11,22 @@ from tourism_chatbot.chatbot.llm_client import LocalGenerator
 QUERY_FILLER = {
     "a", "an", "and", "can", "find", "for", "have", "higher", "i", "in", "me", "or",
     "please", "recommend", "show", "the", "to", "under", "want", "where", "with",
+    "about", "at", "does", "how", "is", "of", "that", "what", "which",
 }
 DETAIL_BOUNDARY = re.compile(r",\s+(?=featuring|offering|making|popular|ideal|best)\b", re.I)
+EVIDENCE_THEMES = {
+    "recorded media": r"\b(?:audiovisual|audio[ -]?visual|cinema|films?|photographs?|radio|recordings?|sound archives?)\b",
+    "collection access": r"\b(?:public access|consult|access (?:the )?(?:collections?|archives?))\b",
+}
+COLLECTION_LOOKUP = re.compile(r"\b(?:consult|access|research|study)\b", re.I)
+COLLECTION_TERMS = re.compile(r"\b(?:archives?|collections?|holdings?|recordings?)\b", re.I)
 
 
 def _words(text):
     words = {word.rstrip("s") for word in re.findall(r"[a-z]+|\d+", text.casefold()) if word not in QUERY_FILLER}
     if "vegetarian" in words:
         words.add("vegan")
+    words.update(theme for theme, pattern in EVIDENCE_THEMES.items() if re.search(pattern, text, re.I))
     return words
 
 
@@ -45,9 +53,41 @@ def explain_place(
     return explain_with_status(generator.generate, interest, place).text
 
 
+def collection_lookup(interest):
+    """A request for access to holdings calls for a specific evidence-backed match."""
+    return bool(COLLECTION_LOOKUP.search(interest) and COLLECTION_TERMS.search(interest))
+
+
+def collection_match(interest, description):
+    query = _words(interest)
+    evidence = _words(description)
+    return ("collection access" in evidence and bool(COLLECTION_TERMS.search(description))
+            and ("recorded media" not in query or "recorded media" in evidence))
+
+
+def relevant_details(interest, description):
+    """Retain up to two distinct sentences that support the requested details."""
+    facts = list(dict.fromkeys(re.split(r"(?<=[.!?])\s+", description.strip())))
+    wanted = _words(interest)
+    covered, selected = set(), []
+    for _ in range(2):
+        best = max(facts, key=lambda fact: len((_words(fact) & wanted) - covered), default="")
+        new_evidence = (_words(best) & wanted) - covered
+        if not new_evidence:
+            break
+        selected.append(best)
+        covered.update(new_evidence)
+        facts.remove(best)
+    return tuple(selected)
+
+
 def explain_with_status(generate, interest, place) -> Explanation:
-    """Let the model select relevant evidence and render only the selected workbook fact."""
+    """Render requested workbook details or let the model select one supplied fact."""
     if isinstance(place, CataloguePlace):
+        if collection_lookup(interest) or re.search(r"\b(?:and (?:how|what|whether)|both)\b", interest, re.I):
+            details = relevant_details(interest, place.description)
+            if len(details) >= 2:
+                return Explanation(f"{place.name} · " + " ".join(details), "multiple_workbook_details")
         facts = []
         for sentence in re.split(r"(?<=[.!?])\s+", place.description):
             excerpt = DETAIL_BOUNDARY.split(sentence, maxsplit=1)[0]

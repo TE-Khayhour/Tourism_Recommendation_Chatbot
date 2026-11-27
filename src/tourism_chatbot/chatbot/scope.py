@@ -8,9 +8,12 @@ from tourism_chatbot.catalogue import Accommodation, CataloguePlace, FoodPlace
 from tourism_chatbot.chatbot.destinations import discovery_query, province_mentions
 from tourism_chatbot.chatbot.intent import CUISINE_TYPES, EXCLUSION_TYPES, QUIET, read_intent
 from tourism_chatbot.chatbot.engine import (
-    DURATION, FOLLOW_UP, NUMBER, PRICE, PRICE_UNIT, RESET_REQUEST, STRICT_PRICE, VISITOR, _search_section,
+    ATTRACTION, CLOCK, DURATION, FOLLOW_UP, NUMBER, PRICE, PRICE_UNIT, RESET_REQUEST, STOPS, STRICT_PRICE, VISITOR,
+    _clock_minutes, _search_section,
 )
+from tourism_chatbot.chatbot.explanations import relevant_details
 from tourism_chatbot.recommendation.itinerary import opening_hours
+from tourism_chatbot.recommendation.semantic import matches_kind
 from tourism_chatbot.recommendation.trip import MIXED_STAY_PRICE, admission, shared_pass
 
 
@@ -51,7 +54,7 @@ TABLE = re.compile(r"\b(?:tables?|restaurants?|dinner reservation)\b", re.I)
 LODGING = re.compile(r"\b(?:hotels?|rooms?|hostels?|resorts?|accommodations?|stays?)\b", re.I)
 RESERVABLE = re.compile(r"\b(?:bookings?|reservations?|tours?|rides?|taxis?|flights?|trains?|boats?|ferries|tuk[ -]?tuks?)\b", re.I)
 REQUEST_CLAUSE_BOUNDARY = re.compile(
-    r"[!?;.]\s+|\s+(?:and|also|but)\s+(?=(?:tell|show|check|find|recommend|suggest|book|reserve|give|"
+    r"(?:[!?;]|(?<![ap]\.m)\.)\s+|\s+(?:and|also|but)\s+(?=(?:tell|show|check|find|recommend|suggest|book|reserve|give|"
     r"buy|purchase|estimate|what|whether|how|will|could|can|is|are)\b)",
     re.I,
 )
@@ -81,7 +84,7 @@ DIRECT = re.compile(
     r"\b(?:how much|how long|what (?:time|hours|is the|are the)|when (?:does|is|can)|where is|"
     r"(?:want|would like|plan)\s+to visit|can (?:i|we) visit|tell me about)\b", re.I,
 )
-PLACE_FACTS = re.compile(r"\b(?:hours?|open(?:ing|s)?|close[sd]?|admission|entrance|tickets?|price|cost|fare|located)\b", re.I)
+PLACE_FACTS = re.compile(r"\b(?:hours?|open(?:ing|s)?|clos(?:e[sd]?|ing)|admission|entrance|tickets?|price|cost|fare|located)\b", re.I)
 FIND = re.compile(r"\b(?:recommend|suggest|find|plan|show me|where can (?:i|we))\b", re.I)
 REQUEST_SIGHTS = re.compile(
     r"\b(?:what|which)\s+(?:(?:are the (?:best|top)|can (?:i|we))\s+)?"
@@ -93,6 +96,17 @@ LOCATION_SLOT = re.compile(
     re.I,
 )
 PROPER_PLACE = r"[A-Z][\w'’-]+(?:[ -]+[A-Z][\w'’-]+){0,3}"
+OUTSIDE_DESTINATIONS = {
+    name.casefold(): name for name in (
+        "China", "Beijing", "Shanghai", "Thailand", "Bangkok", "Vietnam", "Hanoi", "Ho Chi Minh City",
+        "Laos", "Vientiane", "Singapore", "Malaysia", "Kuala Lumpur", "Japan", "Tokyo", "South Korea", "Seoul",
+    )
+}
+CATALOGUE_LIST = re.compile(r"\b(how many|count|list all|show all)\b", re.I)
+EXPLICIT_DESTINATION_SLOT = re.compile(
+    r"\b(?:find|recommend|suggest|show|count|how many|list all)\b[^.!?]*"
+    r"\b(?:places|attractions|sights|beaches|hotels|restaurants)\s+in\s+([^.!?,;]+)[.!?]*$", re.I,
+)
 LOCATION_LIST = re.compile(
     rf"\b(?i:in|to|around)\s+({PROPER_PLACE}(?:(?:,\s*|\s+and\s+)(?:and\s+)?{PROPER_PLACE})+)",
 )
@@ -118,12 +132,29 @@ LIVE_OPEN = re.compile(
     r"\b(?:open|closed)\b.{0,24}\b(?:now|right now|at (?:the|this) moment|currently|today|tonight)\b"
     r"|\b(?:currently|now|at (?:the|this) moment)\b.{0,24}\b(?:open|closed)\b", re.I,
 )
+LIVE_EVENT = re.compile(
+    r"\bsold[ -]?out\b|\b(?:tickets?|seats?)\b.{0,32}\b(?:left|available|availability)\b"
+    r"|\b(?:show|performance)s?\b.{0,45}\b(?:today|tonight|tomorrow|start|begin|at \d)\b"
+    r"|\b(?:what time|when|is there|are there)\b.{0,48}\b(?:performers?|shows?|performances?)\b", re.I,
+)
+PERFORMANCE = re.compile(r"\b(?:circus|acrobatics|performing arts)\b", re.I)
+DESCRIPTION_QUESTION = re.compile(
+    r"\b(?:what\b.{0,50}\b(?:feature|contain|display|exhibits?|collections?|holdings?|see|explore|learn)\b"
+    r"|how\b.{0,60}\b(?:connect|illustrate|tell|show)\w*\b)", re.I,
+)
+FREE_LIMIT = re.compile(r"\b(?:zero\s+(?:US\s+)?dollars?|for free|free (?:entry|admission|ticket)|is .{1,65} free)\b", re.I)
+CHILD_TICKET = re.compile(r"\b(?:child(?:ren)?|kids?|infants?|aged?\s+\d+|\d+[- ]year[- ]olds?)\b", re.I)
 FACT_TARGET = re.compile(
     r"\b(?:to visit|stay at|eat at|(?:admission|entry|tickets?) (?:to|for|at))\s+(.+?)"
-    r"(?=\s+(?:in|under|with|around|costs?)\b|[?!.,]|$)"
+    r"(?=\s+(?:in|under|with|around|for|free|costs?|and (?:is|do|does|what|when|how))\b|[?!.,]|$)"
     r"|\b(?:when|what time)\s+(?:does|is)\s+(.+?)\s+(?:open|close)\b"
-    r"|\b(?:is|are)\s+(.+?)\s+(?:open|closed)\b",
+    r"|\b(?:is|are)\s+(.+?)\s+(?:open|closed)\b"
+    r"|\b(?:ticket prices?|(?:opening|closing) (?:hours?|times?|days)|(?:admission|entrance|entry) (?:prices?|fees?))\s+(?:of|for|at)\s+(.+?)"
+    r"(?=\s+(?:in|under|with|around|and (?:is|do|does|what|when|how))\b|[?!.,]|$)",
     re.I,
+)
+COUNT_MODIFIERS = re.compile(
+    r"(?:(?:more|other|historical|historic|cultural|ancient|local|popular|nearby|buddhist|tourist)\s+)*", re.I,
 )
 
 
@@ -132,20 +163,43 @@ def _words(text):
 
 
 def _named_records(text, records, destinations):
-    """Match full names or a meaningful leading phrase from the workbook."""
+    """Match normalized names and aliases recorded in parenthetical names."""
     words = f" {_words(text)} "
     locations = {_words(name) for name in destinations}
     matches = []
     for record in records:
-        name = _words(record.name).removeprefix("the ").split()
-        for length in range(len(name), 1, -1):
-            phrase = " ".join(name[:length])
-            if phrase not in locations and f" {phrase} " in words:
-                matches.append((length, len(name) == length, record))
-                break
-    # A full name beats a shared prefix. Equal aliases remain ambiguous.
-    best = max(((length, exact) for length, exact, _ in matches), default=None)
-    return [record for length, exact, record in matches if (length, exact) == best]
+        aliases = (record.name, re.sub(r"\([^()]*\)", "", record.name), *re.findall(r"\(([^()]*)\)", record.name))
+        for alias in dict.fromkeys(aliases):
+            name = _words(alias).removeprefix("the ").split()
+            for length in range(len(name), 1, -1):
+                phrase = " ".join(name[:length])
+                if phrase not in locations and f" {phrase} " in words:
+                    matches.append((len(name) == length, length, record))
+                    break
+            if len(name) == 1 and len(name[0]) >= 5 and words.strip().removeprefix("the ") == name[0]:
+                matches.append((True, 1, record))
+    best = max(((exact, length) for exact, length, _ in matches), default=None)
+    return list(dict.fromkeys(record for exact, length, record in matches if (exact, length) == best))
+
+
+def _target_records(target, records, destinations):
+    phrase = _words(target).removeprefix("the ")
+    if not phrase or phrase in {_words(name) for name in destinations}:
+        return []
+    aliases = [(record, _words(alias).removeprefix("the ")) for record in records for alias in (
+        record.name, re.sub(r"\([^()]*\)", "", record.name), *re.findall(r"\(([^()]*)\)", record.name),
+    )]
+    exact = list(dict.fromkeys(record for record, name in aliases if name == phrase))
+    if exact:
+        return exact
+    if len(phrase.split()) > 1:
+        prefixes = list(dict.fromkeys(record for record, name in aliases if name.startswith(phrase + " ")))
+        if prefixes:
+            return prefixes
+    # Correct a single character only in a specific, sufficiently long name.
+    return list(dict.fromkeys(record for record, name in aliases if len(phrase) >= 9 and len(phrase.split()) > 1
+            and any(a == b for a, b in zip(phrase.split(), name.split()))
+            and SequenceMatcher(None, phrase, name).ratio() >= 1 - 1 / max(len(phrase), len(name))))
 
 
 def _links(record):
@@ -204,11 +258,24 @@ def _price_budget_note(message, record, price):
 
 def _place_answer(message, record):
     lines = [f"{record.name} is in {record.destination}."]
+    descriptive = isinstance(record, CataloguePlace) and DESCRIPTION_QUESTION.search(message)
+    asks_price = TICKET.search(message) or FREE_LIMIT.search(message) or re.search(
+        r"\b(?:cost|price|how much|budget)\b", message, re.I,
+    )
+    asks_hours = LIVE_OPEN.search(message) or re.search(
+        r"\b(?:hours?|opening|opens?|clos(?:e[sd]?|ing)|what time)\b", message, re.I,
+    )
     if re.search(r"\b(?:where|located|address|directions)\b", message, re.I):
         area = record.area.strip()
         if area and area.casefold() != record.destination.casefold():
             lines.append(f"Listed area: {area}.")
-        return "\n".join(lines)
+        if not (asks_price or asks_hours or descriptive):
+            return "\n".join(lines)
+    if descriptive:
+        if details := relevant_details(message, record.description):
+            lines.extend(details)
+        else:
+            lines.append("The workbook does not describe the requested details.")
     if TRANSPORT_ATTRACTION.search(message):
         detail = getattr(record, "extra_fee_note", "")
         if not (re.search(r"\b(?:boat|canoe|ferry)\b", detail, re.I) and "$" in detail):
@@ -219,7 +286,6 @@ def _place_answer(message, record):
         estimate = f"The workbook estimates {duration} minutes for a visit." if duration else "The workbook has no visit duration estimate."
         return "\n".join((*lines, estimate))
     live_opening = LIVE_OPEN.search(message)
-    asks_hours = live_opening or re.search(r"\b(?:hours?|opening|opens?|clos(?:e[sd]?|ing)|what time)\b", message, re.I)
     if asks_hours:
         hours = getattr(record, "opening_hours", "")
         days = getattr(record, "open_days", "")
@@ -235,22 +301,28 @@ def _place_answer(message, record):
         if live_opening:
             lines.append("I can’t confirm real-time opening status or unexpected closures.")
     price = PRICE.search(message)
-    asks_price = price or re.search(r"\b(?:admission|tickets?|cost|price|how much|budget)\b", message, re.I)
-    if isinstance(record, CataloguePlace) and (not asks_hours or asks_price):
-        category = next((v for v in VISITOR.finditer(message) if v[3]), None)
+    asks_price = price or asks_price
+    if isinstance(record, CataloguePlace) and (asks_price or not (asks_hours or descriptive)):
+        category = next((v for v in VISITOR.finditer(message) if v[3] or re.search(
+            r"\badult\s*$", message[:v.start()], re.I,
+        )), None)
         visitors = ("local",) if category and category[1] else ("foreign",) if category else ("local", "foreign")
+        cap = float(price[1].replace(",", "")) if price else 0 if FREE_LIMIT.search(message) else None
+        child_ticket = bool(CHILD_TICKET.search(message))
         for visitor in visitors:
             label = "Cambodian visitors" if visitor == "local" else "international visitors"
             amount = admission(record, visitor)
             value = "not listed" if amount is None else "free" if amount == 0 else f"{_usd(amount)} per visitor"
-            if price and amount is not None:
-                cap = float(price[1].replace(",", ""))
-                exceeds = amount > cap or (amount == cap and STRICT_PRICE.search(price[0]))
+            if cap is not None and amount is not None and not child_ticket:
+                exceeds = amount > cap or (amount == cap and price and STRICT_PRICE.search(price[0]))
                 if exceeds:
                     value += f", above your {_usd(cap)} admission limit"
-            lines.append(f"Listed admission for {label}: {value}.")
+            qualifier = "standard " if child_ticket else ""
+            lines.append(f"Listed {qualifier}admission for {label}: {value}.")
         if record.ticket_conditions:
             lines.append(record.ticket_conditions)
+        elif child_ticket:
+            lines.append("The workbook does not list child ticket conditions for this place.")
         elif pass_name := shared_pass(record):
             lines.append(f"The workbook lists admission under {pass_name}.")
         lines.append("Check the official source for current prices and ticket conditions.")
@@ -271,9 +343,11 @@ def _fact_target(text):
     if not match:
         return ""
     name = next(value for value in match.groups() if value is not None).strip(" .?!,")
+    name = re.sub(r"^visit\s+", "", name, flags=re.I)
+    name = re.sub(r"^(?:the )?(?:entrance|doors|gates) (?:at|of|to)\s+", "", name, flags=re.I)
     if re.match(r"(?:in|near|around|for|where)\b", name, re.I):
         return ""
-    generic = _words(name).removeprefix("the ").removeprefix("a ")
+    generic = _words(name).removeprefix("the ").removeprefix("a ").removeprefix("an ")
     if not generic or re.fullmatch(
         r"(?:(?:main|local|nearest|this|that) )?(?:place|museum|temple|palace|park|zoo|attraction|"
         r"hotel|restaurant|site|it|here|there)",
@@ -283,8 +357,18 @@ def _fact_target(text):
     return name
 
 
+def _counted_attraction_target(target):
+    """Identify a quantity and generic attraction type without consuming numbered venue names."""
+    target = re.sub(r"^(?:the|another)\s+", "", target, flags=re.I)
+    count = STOPS.fullmatch(target)
+    return bool(count and COUNT_MODIFIERS.fullmatch(target[count.end(1):count.start(2)].lstrip()))
+
+
 def _capabilities(text, named):
     codes = [code for code, (pattern, _) in CAPABILITIES.items() if re.search(pattern, text, re.I)]
+    if LIVE_EVENT.search(text) and (TICKET.search(text) or
+            re.search(r"\b(?:shows?|performances?|performers?|circus|concerts?|acrobatics)\b", text, re.I)):
+        codes.append("performance")
     if TRANSACTION.search(text):
         if TICKET.search(text):
             codes.append("tickets")
@@ -304,7 +388,7 @@ def _capabilities(text, named):
             codes.remove("transport")
         elif not named and "transport" not in codes:
             codes.append("transport")
-    return codes
+    return [code for code in codes if code != "availability" or "performance" not in codes]
 
 
 def _capability_reply(codes, named, text, records):
@@ -313,11 +397,23 @@ def _capability_reply(codes, named, text, records):
         "dining": "I can’t make restaurant reservations or confirm table availability. Contact the restaurant directly.",
         "tickets": "I can’t purchase tickets or passes. Use the venue’s official ticketing service or contact the venue.",
         "reservation": "I can’t make reservations or confirm availability. Contact the provider directly.",
+        "performance": ("I can’t confirm live performance times, ticket availability, or whether a show is sold out. "
+                        "Check the venue’s official schedule or ticket page."),
     }
     if isinstance(named, FoodPlace) or TABLE.search(text):
         messages["availability"] = "I can’t confirm live table availability. Contact the restaurant directly."
     details = " ".join(messages[code] if code in messages else CAPABILITIES[code][1] for code in codes)
     links = ()
+    if "performance" in codes:
+        times = []
+        for match in CLOCK.finditer(text):
+            try:
+                minutes = _clock_minutes(match)
+            except ValueError:
+                continue
+            times.append(f"{minutes // 60:02d}:{minutes % 60:02d}")
+        if times:
+            details += " Requested local time: " + ", ".join(dict.fromkeys(times)) + "."
     if named and any(code in messages or code == "availability" for code in codes):
         details = f"{named.name} is in {named.destination}.\n{details}"
         links = _links(named)
@@ -378,9 +474,37 @@ def _destination_edits(message, positive, catalogue, records, direct_matches, ta
         if len(alternatives) == 1:
             found.add(alternatives[0])
             message = re.sub(rf"\b{re.escape(location)}\b", alternatives[0], message, flags=re.I)
-        else:
+        elif phrase in OUTSIDE_DESTINATIONS:
+            unknown.append(OUTSIDE_DESTINATIONS[phrase])
+        elif re.fullmatch(PROPER_PLACE, location):
             unknown.append(location)
     return message, found, tuple(dict.fromkeys(unknown))
+
+
+def _catalogue_attractions(message, destination, catalogue):
+    action = CATALOGUE_LIST.search(message)
+    if not action:
+        return ""
+    records = [place for place in catalogue.attractions if place.destination == destination]
+    if re.search(r"\bbeach\s*(?:&|and)\s*islands?\b", message, re.I):
+        records = [place for place in records if place.category == "Beach & Island"]
+        label = "Beach & Island attractions"
+    elif re.search(r"\bbeach(?:es)?\b", message, re.I):
+        records = [place for place in records if place.sub_category == "Beach & Coastline"]
+        label = "beach and coastline attractions"
+    elif kind := re.search(r"\b(temple|museum|pagoda|waterfall|park)s?\b", message, re.I):
+        records = [place for place in records if matches_kind(place, kind[1].casefold())]
+        label = f"{kind[1].casefold()} listings"
+    elif re.search(r"\b(?:attractions?|sights?|landmarks?)\b", message, re.I):
+        label = "attractions"
+    else:
+        return ""
+    if not destination:
+        return "Which destination should I use for the catalogue count or list?"
+    answer = f"The tourism workbook lists {len(records)} {label} in {destination}. This count covers our dataset only."
+    if action[1].casefold() in {"list all", "show all"} and records:
+        answer += "\n" + "\n".join(f"• {place.name}" for place in records)
+    return answer
 
 
 def validate_scope(request, message, catalogue):
@@ -407,7 +531,7 @@ def validate_scope(request, message, catalogue):
     if (re.search(rf"\b(?:{QUIET})\b", positive, re.I)
             and not (_search_section(positive, "") or request.sections or province_mentions(positive, catalogue.destinations)
                      or LOCATION_SLOT.search(positive))):
-        return TurnScope(message, "Would you prefer a quiet destination, a peaceful attraction, or somewhere quiet to stay?")
+        return TurnScope(message, "Which destination would you like to explore? Are you looking for an attraction, a place to stay, or somewhere to eat?")
     records = [*catalogue.attractions, *catalogue.accommodations, *catalogue.food]
     parts = REQUEST_CLAUSE_BOUNDARY.split(message)
     notices, links, supported_parts = [], [], []
@@ -416,7 +540,13 @@ def validate_scope(request, message, catalogue):
         part_positive = read_intent(part).positive
         matches = _named_records(part_positive, records, catalogue.destinations)
         if codes := _capabilities(part_positive, matches):
-            detail, sources = _capability_reply(codes, matches[0] if len(matches) == 1 else None, part_positive, records)
+            if "performance" in codes and not matches:
+                geography = {name for _, name in province_mentions(positive, catalogue.destinations)}
+                if len(geography) == 1 and PERFORMANCE.search(positive):
+                    matches = [r for r in catalogue.attractions
+                               if r.destination in geography and PERFORMANCE.search(r.sub_category)]
+            detail, sources = _capability_reply(codes, matches[0] if len(matches) == 1 else None, positive
+                                                if "performance" in codes else part_positive, records)
             notices.append(detail)
             links.extend(sources)
         elif part_positive and not (GREETING.fullmatch(part.strip()) or THANKS.fullmatch(part.strip())):
@@ -445,10 +575,17 @@ def validate_scope(request, message, catalogue):
         r"(?:(?:an?|some|more)\s+)?(?:" + "|".join(EXCLUSION_TYPES.values())
         + r")(?:\s+(?:now|instead|after all))?", target, re.I,
     ))
+    if target and not generic_type:
+        named = _target_records(target, records, catalogue.destinations)
+        generic_type = not named and _counted_attraction_target(target)
     direct = (
         (DIRECT.search(positive) and (fact_cue or (not FIND.search(positive) and not generic_type)))
         or (fact_cue and not FIND.search(positive))
+        or bool(fact_cue and target and not generic_type)
         or any(_words(positive) == _words(r.name) for r in named)
+        or bool(TICKET.search(positive) and target and (named or not generic_type))
+        or bool(named and FREE_LIMIT.search(positive) and not FIND.search(positive))
+        or bool(named and DESCRIPTION_QUESTION.search(positive) and not FIND.search(positive))
     )
     if request.uncovered_destination and WHY_THERE.search(message):
         return TurnScope(message, f"{request.uncovered_destination} is outside the workbook’s coverage. Recommendations come from its listed places. I can help with {destinations}.")
@@ -467,6 +604,16 @@ def validate_scope(request, message, catalogue):
     if unknown:
         request.uncovered_destination = unknown[0]
         return TurnScope(message, f"{unknown[0]} is not covered in my tourism workbook. I can help with {destinations}. Which destination would you like?", notice, links)
+    if not (found or named) and (location := EXPLICIT_DESTINATION_SLOT.search(positive)):
+        place = LOCATION_TAIL.sub("", location[1]).strip()
+        names = {_words(value) for record in records
+                 for value in (record.name, record.area, getattr(record, "district", "")) if value}
+        if place and _words(place) not in names and not (NON_LOCATION.search(place) or _search_section(place, "")):
+            return TurnScope(message, f"I couldn’t identify the destination “{place}”. Which covered destination should I use? "
+                             f"I can help with {destinations}.", notice, links)
+    count_destination = next(iter(found), None if request.uncovered_destination else request.destination)
+    if count := _catalogue_attractions(positive, count_destination, catalogue):
+        return TurnScope(message, count, notice, links)
     if direct and named and not notice and not re.search(r"\b(?:near|nearby|closest|close to)\b", positive, re.I):
         matching = [r for r in named if not found or r.destination in found]
         if not matching:
@@ -476,7 +623,7 @@ def validate_scope(request, message, catalogue):
             return TurnScope(message, f"Which place did you mean? I found {places}.")
         record = matching[0]
         return TurnScope(message, _place_answer(positive, record).replace("�", "–"), links=_links(record))
-    if direct and not named and not (FIND.search(positive) or notice) and target:
+    if direct and not named and not notice and target and not generic_type:
         return TurnScope(message, f"I couldn’t find “{target}” in the tourism workbook. Check the name or give me a nearby listed place.")
     if (DIRECT.search(positive) or LIVE_OPEN.search(positive)) and fact_cue and not (named or FIND.search(positive) or notice):
         return TurnScope(message, "Which place do you mean? I can check the admission, hours, or prices listed for it in the workbook.")
@@ -485,6 +632,12 @@ def validate_scope(request, message, catalogue):
         return TurnScope(message, f"Which covered destination should I use? {request.uncovered_destination} is outside the workbook. I can help with {destinations}.")
     if request.destination_choice_pending and not found:
         return TurnScope(message, f"Which destination should I use? I can help with {destinations}.")
+    if not (found or request.destination or named) and re.search(rf"\b(?:{QUIET})\b", positive, re.I):
+        section = _search_section(positive, "")
+        destination = f"Which destination would you like to explore? I cover {destinations}."
+        if not section or (section == "attractions" and not ATTRACTION.search(positive)):
+            destination += " Are you looking for an attraction, a place to stay, or somewhere to eat?"
+        return TurnScope(message, destination)
     if found:
         request.uncovered_destination = ""
         request.destination_choice_pending = False

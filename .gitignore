@@ -2,6 +2,9 @@
 .env
 .env.*
 !.env.example
+.streamlit/secrets.toml
+*.pem
+*.key
 
 # Python environments and caches
 .venv/
@@ -18,6 +21,15 @@ __pycache__/
 !/data/.gitkeep
 /artifacts/models/*
 !/artifacts/models/.gitkeep
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+
+# Local submission bundles and runtime logs
+/submission-assets/
+*.zip
+*.log
 
 # Local editor and operating system files
 .idea/

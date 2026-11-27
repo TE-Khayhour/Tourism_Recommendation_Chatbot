@@ -1,6 +1,7 @@
 """Schedule workbook visits within listed hours and the traveller's time window."""
 
 from dataclasses import dataclass
+from collections import Counter
 from functools import lru_cache
 import math
 import re
@@ -26,6 +27,16 @@ ESTIMATE_NOTE = (
     "Visit durations and schedules are approximate planning estimates. "
     "You can spend more or less time at each attraction depending on your interests and travel pace."
 )
+EXPERIENCE_CUE = re.compile(r"\bat (sunrise|dawn|sunset|dusk)\b|\b(dawn|dusk) spectacle\b", re.I)
+
+
+@lru_cache(maxsize=256)
+def experience_window(description):
+    match = EXPERIENCE_CUE.search(description)
+    if not match:
+        return None
+    cue = (match[1] or match[2]).casefold()
+    return ACTIVITY_HOURS["sunrise" if cue in {"sunrise", "dawn"} else "sunset"]
 
 
 @dataclass(frozen=True)
@@ -76,6 +87,21 @@ def listed_intervals(record, weekday):
         if yesterday and end < start and end:
             intervals.append((0, end))
     return sorted(intervals)
+
+
+def window_intervals(record, weekday, end):
+    intervals = listed_intervals(record, weekday)
+    if end <= 1440:
+        return intervals
+    next_day = None if weekday is None else (weekday + 1) % 7
+    intervals += [(start + 1440, close + 1440) for start, close in listed_intervals(record, next_day)]
+    merged = []
+    for start, close in intervals:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], close))
+        else:
+            merged.append((start, close))
+    return merged
 
 
 def visit_window(request: TripRequest):
@@ -132,15 +158,17 @@ def itinerary_end(request):
     return end - spare
 
 
-def fit_visit(place, request, day, earliest, transfer_minutes=0):
+def fit_visit(place, request, day, earliest, transfer_minutes=0, *, experience=None):
     duration = planned_visit_minutes(place, request)
     if duration is None:
         return None
     first, _ = visit_window(request)
     last = itinerary_end(request)
+    if experience:
+        first, last = max(first, experience[0]), min(last, experience[1])
     weekday = None if request.weekday is None else (request.weekday + day) % 7
     period = lunch_break(request)
-    for opens, closes in listed_intervals(place, weekday):
+    for opens, closes in window_intervals(place, weekday, last):
         start = max(first, earliest, opens)
         if period and start < period[1] and start + duration > period[0]:
             start = period[1]
@@ -152,7 +180,7 @@ def fit_visit(place, request, day, earliest, transfer_minutes=0):
 def food_is_open(place, search):
     if search.weekday is None and search.start_minute is None and search.end_minute is None:
         return True
-    intervals = matching_hours(place, search.weekday)
+    intervals = matching_hours(place, search.weekday, search.end_minute or 1440)
     if search.start_minute is None and search.end_minute is None:
         return bool(intervals)
     if search.start_minute is not None and search.end_minute is None:
@@ -162,14 +190,14 @@ def food_is_open(place, search):
     return any(max(start, opens) < min(end, closes) for opens, closes in intervals)
 
 
-def matching_hours(record, weekday):
+def matching_hours(record, weekday, end=1440):
     """Use any listed operating day for an undated shortlist."""
     days = range(7) if weekday is None else (weekday,)
-    return sorted({interval for day in days for interval in listed_intervals(record, day)})
+    return sorted({interval for day in days for interval in window_intervals(record, day, end)})
 
 
 def overlaps_hours(record, weekday, start, end):
-    return any(max(start, opens) < min(end, closes) for opens, closes in matching_hours(record, weekday))
+    return any(max(start, opens) < min(end, closes) for opens, closes in matching_hours(record, weekday, end))
 
 
 def _visit_load(visits):
@@ -210,12 +238,13 @@ def _prioritize_days(plan, rank, request, within_budget, landmark=None):
     return plan
 
 
-def schedule_visits(ranked, request, within_budget, *, highlights=False):
+def schedule_visits(ranked, request, within_budget, *, highlights=False, preferred=()):
     """Extend relevant, feasible routes until the requested count or a practical day load."""
     days = request.days or 1
     if not ranked:
         return [[] for _ in range(days)]
     rank = {place: i for i, place in enumerate(ranked)}
+    preferred = set(preferred) & rank.keys()
     period = lunch_break(request)
     start, _ = visit_window(request)
     usable = itinerary_end(request) - start - (period[1] - period[0] if period else 0)
@@ -251,10 +280,25 @@ def schedule_visits(ranked, request, within_budget, *, highlights=False):
         busy = [_visit_load(day) for day in (plan[:-1] if light_day else plan)]
         spread = (max(busy) - min(busy)) / 30
         over_target = 0 if request.stops else sum(max(0, len(day) - daily_goal) for day in plan)
+        repetition = 0
+        off_experience = 0
+        if highlights:
+            groups = Counter((place.category, place.sub_category or place.category) for place in used)
+            categories = Counter(place.category for place in used)
+            repetition = (7 * sum(count - 1 for count in groups.values())
+                          + 2 * sum(count - 1 for count in categories.values())
+                          + 4 * sum(len(day) - len({visit.place.sub_category or visit.place.category for visit in day})
+                                    for day in plan))
+            off_experience = 2 * sum(
+                bool(window and (visit.start < window[0] or visit.end > window[1]))
+                for day in plan for visit in day if (window := experience_window(visit.place.description))
+            )
         return (
+            -len(used & preferred),
             -sum(map(bool, plan)),
             landmark is not None and landmark not in used,
-            rank_sum + distance / KM_PER_RANK_PENALTY + spread + 3 * over_target,
+            rank_sum + distance / KM_PER_RANK_PENALTY + (12 if highlights else 1) * spread
+            + repetition + off_experience + 3 * over_target,
             max((day[-1].end for day in plan if day), default=0),
         )
 
@@ -276,11 +320,13 @@ def schedule_visits(ranked, request, within_budget, *, highlights=False):
                         earliest = period[1] + transfer
                     if not (visit := fit_visit(place, request, day, earliest, transfer)):
                         continue
-                    trial = (*plan[:day], (*visits, visit), *plan[day + 1:])
-                    if not within_budget(trial):
-                        continue
-                    extra_distance = leg if math.isfinite(leg) else KM_PER_RANK_PENALTY
-                    expanded[trial] = (trial, used | {place}, rank_sum + rank[place], distance + extra_distance)
+                    window = experience_window(place.description) if highlights else None
+                    timed_visit = fit_visit(place, request, day, earliest, transfer, experience=window) if window else None
+                    for option in (visit, timed_visit) if timed_visit and timed_visit != visit else (visit,):
+                        trial = (*plan[:day], (*visits, option), *plan[day + 1:])
+                        if within_budget(trial):
+                            extra_distance = leg if math.isfinite(leg) else KM_PER_RANK_PENALTY
+                            expanded[trial] = (trial, used | {place}, rank_sum + rank[place], distance + extra_distance)
         if not expanded:
             break
         next_plans = sorted(expanded.values(), key=priority)[:SEARCH_WIDTH]

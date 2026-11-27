@@ -9,7 +9,7 @@ import re
 from tourism_chatbot.catalogue import CataloguePlace
 from tourism_chatbot.chatbot.intent import (
     ACTIVITY_HOURS, ACTIVITY_REQUEST, ACTIVITY_TYPES, CUISINE_TYPES, DORMITORY, EXCLUSION_TYPES, MOBILITY_CUE,
-    STAY_ENVIRONMENTS, TOPIC_CUE, read_intent,
+    STAY_ENVIRONMENTS, TOPIC_CUE, read_intent, uses_snorkel_mask,
 )
 
 
@@ -26,19 +26,23 @@ NUMBERS = {
 NUMBER = r"-?\d+(?:\.\d+)?|" + "|".join(NUMBERS)
 MAX_ATTRACTION_STOPS = 14
 DAYS = re.compile(rf"(?<![\w.])({NUMBER})(?:\s+|-)days?\b", re.I)
+NIGHTS = re.compile(rf"(?<![\w.])({NUMBER})(?:\s+|-)nights?\b(?![ -]+(?:markets?|shows?|activities|clubs?))", re.I)
 SECTION_COUNT = re.compile(
-    rf"(?<![\w.$])({NUMBER})\s+(?!days?\b|hours?\b|minutes?\b|stars?\b|USD\b|guests?\b)(?:(?:[a-z]+[ -]){{0,3}})?"
+    rf"(?<![\w.$])({NUMBER})\s+(?!(?:days?|nights?|hours?|minutes?|stars?|USD|guests?)\b)(?:(?:[a-z]+[ -]){{0,3}})?"
     r"(hotels?|hostels?|resorts?|guesthouses?|apartments?|accommodations?|restaurants?|caf[eé]s?|food places?)\b",
     re.I,
 )
 STOPS = re.compile(
-    rf"(?<![\w.$])({NUMBER})\s+(?!days?\b|hours?\b|minutes?\b)(?:(?:[a-z]+[ -]){{0,3}})?"
-    r"(places?|stops?|attractions?|temples?|museums?|waterfalls?|pagodas?|parks?|beaches?)\b", re.I,
+    rf"(?<![\w.$])({NUMBER})\s+(?!(?:days?|nights?|hours?|minutes?)\b)(?:(?:[a-z]+[ -]){{0,3}})?"
+    r"(places?|stops?|visits?|attractions?|temples?|museums?|waterfalls?|pagodas?|parks?|beaches?)\b", re.I,
 )
 DURATION = re.compile(rf"(?<![\w.])({NUMBER})\s*-?\s*(hours?|hrs?|minutes?|mins?)\b", re.I)
 VISIT_DURATION = re.compile(
-    r"(?:(?:\b(?:allow|spend|use)\s+))?" + DURATION.pattern
-    + r"\s+(?:per|(?:at|for|in)\s+each)\s+(?:attractions?|stops?|sites?|visits?)\b", re.I,
+    r"(?:(?:\b(?:allow|spend|use)(?:ing)?\s+))?" + DURATION.pattern
+    + r"\s+(?:(?:per|(?:at|for|in)\s+each)\s+(?:attractions?|stops?|sites?|visits?)|each)\b", re.I,
+)
+COUNTED_VISIT_DURATION = re.compile(
+    rf"(?<![\w.])({NUMBER})\s+({NUMBER})\s*[- ]?\s*(hours?|hrs?|minutes?|mins?)\s+(visits?|stops?)\b", re.I,
 )
 VISIT_LENGTH = re.compile(r"\b(shorter|longer)\s+(?:attraction\s+)?visits?\b", re.I)
 WEEKEND = re.compile(r"\b(?:this\s+|next\s+)?weekend\b", re.I)
@@ -55,7 +59,10 @@ PLANNING_BREAKS = re.compile(
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 WEEKDAY = re.compile(r"\b(" + "|".join(WEEKDAYS) + r")s?\b", re.I)
 DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
-CLOCK = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|\b(\d{1,2}):(\d{2})\b", re.I)
+CLOCK = re.compile(
+    r"\b(\d{1,2})(?::(\d{2}))?\s*([ap]\.?\s*m)\b\.?|\b(\d{1,2}):(\d{2})\b|\b(noon|midnight)\b", re.I,
+)
+OVERNIGHT = re.compile(r"\b(?:overnight|next (?:day|morning)|following (?:day|morning))\b", re.I)
 APPROXIMATE_DURATION = re.compile(r"\b(half\s+(?:a|the)\s+day|(?:a\s+)?few hours?)\b", re.I)
 DAY_PART = re.compile(
     r"\b(?:(?:this\s+|(?:in|during)\s+(?:the\s+)?)(morning|afternoon|evening)|"
@@ -121,8 +128,9 @@ SIGHTSEEING_PHRASING = re.compile(
 PRICE = re.compile(
     r"(?<![\w.])(?:(?:under|below|less than|within|at most|up to|max(?:imum)?|"
     r"budget(?:\s+(?:of|is|to))?(?:\s+(?:around|about|roughly))?)\s+"
-    r"(?:USD\s*|\$\s*)?|(?:(?:around|about|roughly)\s+)?(?:USD\s*|\$\s*))"
-    r"(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?:\s*USD\b)?"
+    r"(?:USD\s*|\$\s*)?|(?:(?:around|about|roughly)\s+)?(?:USD\s*|\$\s*)"
+    r"|(?=-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?\s*(?:\$|(?:USD|dollars?)\b)))"
+    r"(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?:\s*(?:\$|(?:USD|dollars?)\b))?"
     r"(?=$|[\s;!?)]|[.,](?!\d))", re.I,
 )
 TIER = re.compile(r"\b(budget|cheap|affordable|mid[ -]range|premium|luxury)\b", re.I)
@@ -135,12 +143,20 @@ AT_LEAST_STARS = re.compile(rf"\bat least\s+(?:{NUMBER})\s*[- ]?\s*stars?\b|\bst
 PARTY = re.compile(
     rf"\b(?:(?:i am|i['’]m|we are|we['’]re)\s+(?:now\s+)?(?:travell?ing\s+(?:with\s+)?)?"
     rf"(?:(?:my|a|an)\s+)?)?(?:(?:family|party|group)\s+of\s+({NUMBER})|"
-    rf"({NUMBER})\s+(?:guests?|people|adults?|travell?ers?)|(?:we are|we['’]re)\s+(?:now\s+)?({NUMBER})"
+    rf"({NUMBER})\s+(?:guests?|people|adults?|travell?ers?|(?:international|foreign|local|cambodian)\s+visitors?)|(?:we are|we['’]re)\s+(?:now\s+)?({NUMBER})"
     r"|(another person|one other person)|solo(?:\s+(?:backpacker|travell?er))?)\b", re.I,
 )
 ROOM_CAPACITY = re.compile(rf"\b(?:rooms?|suites?)\s+(?:for|fits?)\s+({NUMBER})\b", re.I)
 MEAL = re.compile(r"\b(breakfast|lunch|dinner|late night)\b", re.I)
 PRICE_UNIT = re.compile(r"\b(?:per|a)\s+(bed|room|dish|person|night)\b", re.I)
+STAY_TOTAL = re.compile(
+    r"\b(?:total (?:accommodations?|hotel|lodging|stay) budget|total (?:for (?:the )?)?stay|"
+    r"(?:for )?(?:the )?(?:whole|entire|full) stay|for (?:all|both) (?:the )?nights|stay total)\b", re.I,
+)
+STAY_BASIS_REPLY = re.compile(
+    r"(?:(?:the |for the )?(?:whole |entire |full )?stay|total|(?:per (?:room|bed) )?per night|nightly|"
+    r"per (?:room|bed) for (?:the )?(?:whole|entire|full) stay)", re.I,
+)
 PRIVATE_ROOM = re.compile(r"\bprivate\b[^.,;]{0,20}\brooms?\b", re.I)
 RESET_REQUEST = re.compile(r"(?:reset(?:\s+(?:the\s+)?conversation)?|start over|start a new conversation)[.!]?", re.I)
 KEEP_BUDGET = re.compile(
@@ -224,6 +240,8 @@ class PlaceSearch:
     backpacker: bool = False
     late_dining: bool = False
     price_unit_assumed: bool = False
+    stay_budget_basis: str = ""
+    stay_budget_per_unit: bool = False
 
 
 @dataclass
@@ -268,6 +286,7 @@ class TripRequest:
     trip_destination: str | None = None
     trip_revision: int = 0
     section_destinations: dict[str, str] = field(default_factory=dict)
+    nights: int | None = None
 
 
 def optional_follow_up(request: TripRequest, result_sections: tuple[str, ...]) -> str:
@@ -321,12 +340,19 @@ def _strict_price(price, previous):
     return previous and not INCLUSIVE_PRICE.search(price)
 
 
+def _mask_prices(text):
+    """Keep offsets available for extracting non-price quantities."""
+    return PRICE.sub(lambda match: " " * len(match[0]), text)
+
+
 def _clock_minutes(match):
-    hours, minutes, period, hours_24, minutes_24 = match.groups()
+    hours, minutes, period, hours_24, minutes_24, word = match.groups()
+    if word:
+        return 720 if word.casefold() == "noon" else 0
     h, m = int(hours or hours_24), int(minutes or minutes_24 or 0)
     if m > 59 or (period and not 1 <= h <= 12) or (not period and h > 23):
         raise ValueError("Use a local time such as 9:00 AM or 14:30.")
-    return ((h % 12 + 12 * (period.lower() == "pm")) if period else h) * 60 + m
+    return ((h % 12 + 12 * period.lower().startswith("p")) if period else h) * 60 + m
 
 
 def _stay_kind(text):
@@ -403,13 +429,16 @@ def _read_searches(message, searches, previous, planning, written_budgets, *, co
     else:
         active = previous[0] if len(previous) == 1 else ""
     clauses = SEARCH_CLAUSES.split(LIGHT_DAY.sub("", message))
+    explicit = {_search_section(PRICE.sub("", clause), "") for clause in clauses} - {""}
+    if len(explicit) == 1:
+        active = next(iter(explicit))
     for clause in clauses:
         clause = " ".join(clause.split()).strip(" .,!?:")
         if VISITOR_REPLY.fullmatch(clause):
             continue
         price = PRICE.search(clause)
-        count = SECTION_COUNT.search(clause)
         query = CHANGE.sub("", PRICE.sub("", clause)).strip()
+        count = SECTION_COUNT.search(query)
         if count:
             query = SECTION_COUNT.sub(lambda match: match[0][len(match[1]):].lstrip(), query)
         unit_match = PRICE_UNIT.search(query)
@@ -451,7 +480,7 @@ def _read_searches(message, searches, previous, planning, written_budgets, *, co
             tier_name = tier[1].lower().replace(" ", "-") if tier else search.tier
             kind = _stay_kind(intent)
             stars = STARS.search(intent)
-            nightly_budget = any(match[1].lower() == "night" for match in PRICE_UNIT.finditer(query))
+            nightly_budget = bool(re.search(r"\b(?:per night|a night|nightly)\b", query, re.I))
             private_room = bool(PRIVATE_ROOM.search(intent))
             dorm = bool(re.search(rf"\b{DORMITORY}\b", intent, re.I)) or unit == "bed"
             if private_room:
@@ -527,6 +556,9 @@ def _overall_budget(message, request):
         bool(ATTRACTION.search(message)), bool(FOOD.search(message)),
         bool(ACCOMMODATION.search(message) or STAY_KIND.search(message)),
     )
+    stay_only = sections == (False, False, True) or (not any(sections) and request.sections == ("accommodations",))
+    if stay_only and not re.search(r"\b(?:trip budget|all[ -]in budget)\b", message, re.I):
+        return None
     if explicit and prices:
         return min(prices, key=lambda price: abs(price.start() - explicit.end()))
     if len(prices) != 1 or SECTION_BUDGET.search(message):
@@ -554,6 +586,11 @@ def update_request(
     pending_follow_up = request.pending_follow_up
     request.pending_follow_up = ""
     reply = message.strip(" !?.")
+    previous_stay = request.searches.get("accommodations")
+    if (request.sections == ("accommodations",) and previous_stay and previous_stay.stay_budget_basis == "pending"
+            and STAY_BASIS_REPLY.fullmatch(reply)):
+        suffix = "for the entire stay" if re.fullmatch(r"(?:the |for the )?stay|total", reply, re.I) else reply
+        message = f"Accommodation budget ${previous_stay.budget:g} {suffix}"
     if pending_follow_up and re.fullmatch(
         r"skip|no(?:,? thanks| preference)?|(?:either|anything) is fine|any(?: cuisine| type)?", reply, re.I,
     ):
@@ -606,6 +643,14 @@ def update_request(
         or (re.match(r"(?:plan|build|create)\b", message, re.I) and DAYS.search(message))
     )
     section = _search_section(message, "")
+    named_visitor = next((v for v in VISITOR.finditer(message) if v[3]), None)
+    lodging_nights = NIGHTS.search(message)
+    stay_duration_in_days = bool(section == "accommodations" and not trip_command and DAYS.search(message))
+    stay_basis = "stay" if STAY_TOTAL.search(message) or (
+        section == "accommodations" and re.search(r"\btotal budget\b", message, re.I) and not trip_command
+    ) else "night" if re.search(
+        r"\b(?:per night|a night|nightly)\b", message, re.I,
+    ) else ""
     fallback = request.destination
     if request.trip_destination:
         if trip_command:
@@ -658,6 +703,9 @@ def update_request(
                 )
     weekend = bool(WEEKEND.search(message))
     pace = PACE.search(message)
+    counted_duration = COUNTED_VISIT_DURATION.search(message)
+    if counted_duration:
+        message = COUNTED_VISIT_DURATION.sub(r"\1 \4, \2 \3 per visit", message, count=1)
     visit_duration = VISIT_DURATION.search(message)
     visit_length = VISIT_LENGTH.search(message)
     plan_breaks = bool(PLANNING_BREAKS.search(message))
@@ -702,7 +750,8 @@ def update_request(
     if clear_all_active_budget:
         clear_budgets.update(request.sections)
     day = DAYS.search(message)
-    stop = STOPS.search(message)
+    count_text = _mask_prices(message)
+    stop = STOPS.search(count_text)
     duration = DURATION.search(message)
     approximate_duration = APPROXIMATE_DURATION.search(message)
     day_part = DAY_PART.search(message)
@@ -716,6 +765,8 @@ def update_request(
     activity_text = PACE.sub(" ", message)
     activity = next((key for key, pattern in ACTIVITY_TYPES.items()
                      if re.search(rf"\b(?:{pattern})\b", activity_text, re.I)), "")
+    if not activity and uses_snorkel_mask(activity_text):
+        activity = "snorkeling"
     if activity == "photography" and re.search(r"\b(?:landscapes?|scenic|nature)\b", activity_text, re.I):
         activity = "landscape photography"
     if activity == "nightlife" and not time_label:
@@ -739,8 +790,16 @@ def update_request(
         return "The weekday and date differ. Which should I use?"
     if len(clocks) > 2 or len(list(WEEKDAY.finditer(message))) > 1 or len(list(DATE.finditer(message))) > 1:
         return "Give one starting day and up to two times for the daily visit window."
-    if len(clock_values) == 2 and clock_values[0] >= clock_values[1]:
-        return "Give a visit window that starts and ends on the same day."
+    if len(clock_values) == 2:
+        first, last = clock_values
+        evening_to_morning = first >= 12 * 60 and first > last and (
+            last == 0 or (clocks[1][3] and clocks[1][3].casefold().startswith("a"))
+            or (clocks[1][4] is not None and first >= 18 * 60 and last < 6 * 60)
+        )
+        if OVERNIGHT.search(message) or evening_to_morning:
+            clock_values[1] += 1440
+        if not 0 < clock_values[1] - first <= 1440:
+            return "Give an end time after the start, or say next day for an overnight visit window."
     minutes = None if clear_time else request.available_minutes
     if duration:
         minutes = _number(duration[1]) * (60 if duration[2].lower().startswith("h") else 1)
@@ -757,7 +816,7 @@ def update_request(
         visit_minutes = int(value)
     if stop and re.match(r"\s+(?:per|a|each) day\b", message[stop.end():], re.I):
         return "How many attractions would you like in total? Otherwise, I’ll plan around the time available."
-    counts = list(SECTION_COUNT.finditer(message))
+    counts = list(SECTION_COUNT.finditer(count_text))
     if any(not _number(match[1]).is_integer() for match in (day, stop, *counts) if match):
         return "Please use a whole number of days and places."
     days = int(_number(day[1])) if day else 2 if weekend else None if clear_time else request.days
@@ -771,7 +830,7 @@ def update_request(
 
     new_trip = request.destination is not None and destination != request.destination
     overall_budget = _overall_budget(message, request)
-    if TOTAL_BUDGET.search(message) and not overall_budget:
+    if TOTAL_BUDGET.search(message) and not overall_budget and section != "accommodations":
         return "What total trip budget should I record in USD?"
     trip_budget = None if clear_all_active_budget else request.trip_budget
     strict_trip_budget = request.strict_trip_budget if trip_budget is not None else False
@@ -783,14 +842,14 @@ def update_request(
         interest = message[:overall_budget.start()] + " " + message[overall_budget.end():]
     else:
         interest = message
-    visitor = next((v for v in VISITOR.finditer(message) if v[3]), None)
+    visitor = named_visitor
     if visitor:
         interest = re.sub(
             r"\b(?:(?:i am|i['’]m|we are|we['’]re)\s+(?:an?\s+)?)?"
             + re.escape(visitor[0]) + r"\b\.?", " ", interest, flags=re.I,
         )
     for pattern in (destination_pattern, DATE, DAY_PART, WEEKDAY, DAYS, DURATION, APPROXIMATE_DURATION,
-                    CLOCK, PER_ATTRACTION, PACE, WEEKEND):
+                    CLOCK, PER_ATTRACTION, PACE, WEEKEND, NIGHTS, STAY_TOTAL):
         interest = pattern.sub(" ", interest)
     if trip_command or plan_breaks or pace:
         interest = TRIP_WORDING.sub(" ", interest)
@@ -798,7 +857,8 @@ def update_request(
         interest = re.sub(r"^(?:\s*(?:a|an|in|to|for|with)\b|\s*\.)+\s*", "", interest, flags=re.I)
     interest = AFFORDABLE.sub(" ", interest) if _search_section(interest, "") == "food" else interest
     interest = ROOM_CAPACITY.sub(lambda match: match[0].split()[0], interest)
-    interest = STOPS.sub(lambda m: m[0][len(m[1]):].lstrip(), interest)
+    for match in reversed(list(STOPS.finditer(_mask_prices(interest)))):
+        interest = interest[:match.start(1)] + interest[match.end(1):]
     interest = re.sub(
         r"\b(?:for\s+a\s+total\s+of|total\s+admission|admission\s+total)\b", " ", interest, flags=re.I,
     )
@@ -874,6 +934,16 @@ def update_request(
         if "food" not in selected:
             selected = ("food",) if not explicit_section else (*selected, "food")
     stay_budget_question = None
+    nights = None if new_trip and (trip_command or "accommodations" in selected) else request.nights
+    if lodging_nights:
+        value = _number(lodging_nights[1])
+        if not value.is_integer() or not 0 <= value <= 30:
+            return "Give a whole number of accommodation nights from 0 to 30."
+        nights = int(value)
+    if "accommodations" not in selected:
+        pending_stay_budget = None
+        if previous_stay and previous_stay.stay_budget_basis == "pending":
+            searches["accommodations"] = replace(previous_stay, budget=None, stay_budget_basis="")
     if "accommodations" in selected:
         if "accommodations" in written_budgets or "accommodations" in clear_budgets or clear_all_active_budget:
             pending_stay_budget = None
@@ -884,6 +954,24 @@ def update_request(
             )
             if stay_budget_question is None:
                 pending_stay_budget = None
+        stay = searches["accommodations"]
+        if "accommodations" in written_budgets or (
+            stay.stay_budget_basis == "pending" and stay_basis and previous == ("accommodations",)
+        ):
+            inherited_basis = stay.stay_budget_basis if not (lodging_nights or new_trip) and section != "accommodations" else ""
+            basis = stay_basis or inherited_basis or ("pending" if nights or stay_duration_in_days else stay.stay_budget_basis)
+            stay = replace(
+                stay, stay_budget_basis=basis, nightly_budget=basis == "night" or (not basis and stay.nightly_budget),
+                stay_budget_per_unit=stay_unit_explicit or (not stay_basis and stay.stay_budget_per_unit),
+            )
+        if stay.budget is not None and stay.stay_budget_basis == "pending":
+            stay_budget_question = (
+                f"Is the USD {stay.budget:g} accommodation budget for the entire stay or per night?"
+                + (" How many nights will you stay?" if stay_duration_in_days and nights is None else "")
+            )
+        elif stay.budget is not None and stay.stay_budget_basis == "stay" and not nights:
+            stay_budget_question = "How many nights should I use for your total accommodation budget?"
+        searches["accommodations"] = stay
     if new_trip and trip_budget is not None and not overall_budget and len(selected) == 1 and selected != previous:
         # A destination change can accompany an explicit switch from a trip plan to one category.
         trip_budget, strict_trip_budget = None, False
@@ -935,6 +1023,7 @@ def update_request(
             else:
                 request.section_destinations[active] = destination
     request.travellers = travellers
+    request.nights = nights
     request.children = children
     request.pending_stay_budget = pending_stay_budget
     request.trip_budget = trip_budget
@@ -972,6 +1061,12 @@ def update_request(
                 end = clock_values[1]
             elif after_clock:
                 end = 360 if start < 360 else end if end is not None and end > start else 1440
+    if "attractions" in selected and len(clock_values) == 2:
+        window_minutes = end - start
+        if duration and minutes > window_minutes:
+            return (f"The times allow {window_minutes} minutes, but you requested {minutes} minutes in total. "
+                    "Which limit should I use?")
+        minutes = min(minutes, window_minutes) if duration else window_minutes
     if "food" in selected:
         food = searches.get("food", PlaceSearch())
         if weekday or travel_date or TODAY_PART.search(message):
@@ -1065,6 +1160,23 @@ def update_request(
         return "Which destination would you like to explore? Choose " + ", ".join(destinations) + "."
     if not selected:
         return "What would you like to find there? Try attractions, places to stay, or food."
+    if request.wants_plan and "attractions" in selected and request.visit_minutes and request.stops:
+        from tourism_chatbot.recommendation.itinerary import BUFFER_MINUTES, visit_window
+
+        first, last = visit_window(request)
+        daily_minutes = max(0, last - first)
+        available = daily_minutes * (request.days or 1)
+        needed = request.stops * request.visit_minutes
+        each_day = (daily_minutes + BUFFER_MINUTES) // (request.visit_minutes + BUFFER_MINUTES)
+        maximum = each_day * (request.days or 1)
+        if request.stops > maximum:
+            return (
+                f"{request.stops} visits at {request.visit_minutes} minutes each need {needed} minutes "
+                f"before transfers. Your window allows {available} minutes. "
+                f"At most {maximum} fit with the minimum {BUFFER_MINUTES}-minute planning buffer between stops "
+                "and before checking opening hours. "
+                "Would you prefer fewer stops, shorter visits, or more time?"
+            )
     if stay_budget_question:
         return stay_budget_question
     if "attractions" in selected and attraction_search.budget not in (None, 0) and not request.visitor:

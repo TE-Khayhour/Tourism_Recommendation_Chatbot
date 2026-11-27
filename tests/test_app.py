@@ -100,3 +100,51 @@ class ExploreCambodiaInterfaceTests(unittest.TestCase):
             self.assertEqual(app.chat_message[-1].get("text")[0].value, "The tourism dataset covers Kep.")
         app.sidebar.button[0].click().run()
         self.assertFalse(app.sidebar.checkbox(key="use_local_qwen").value)
+
+    def test_welcome_help_is_collapsed_and_uses_verified_categories(self):
+        app = self.app
+        help_section = next(section for section in app.expander if section.label == "What can I ask?")
+        self.assertFalse(help_section.proto.expanded)
+        self.assertEqual(help_section.selectbox(key="help_category").options, [
+            "Attractions", "Accommodation", "Food", "Trip Planning", "Place Information", "Follow-up Questions",
+        ])
+        captions = " ".join(caption.value for caption in help_section.caption)
+        for information in ("Total stay", "Per room per night", "per bed", "per person", "per dish",
+                            "10 supported destinations", "Koh Kong", "live prices", "complete trip costs"):
+            self.assertIn(information.casefold(), captions.casefold())
+
+    def test_help_populates_an_editable_draft_without_loading_models_or_submitting(self):
+        app = self.app
+        with (
+            patch("chat_view.process_message", return_value={"role": "assistant", "content": "Example reply."}) as process,
+            patch("chat_view._load_original_index") as original,
+            patch("chat_view._load_expanded_index") as expanded,
+            patch("chat_view.load_generator") as qwen,
+        ):
+            app.selectbox(key="help_category").select("Accommodation").run()
+            app.button(key="help_draft_question").click().run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.chat_message)
+            self.assertTrue(app.chat_input[0].proto.set_value)
+            self.assertEqual(app.chat_input[0].proto.value, "Find a riverside hotel in Kampot under $80 per room.")
+            process.assert_not_called()
+            original.assert_not_called()
+            expanded.assert_not_called()
+            qwen.assert_not_called()
+
+            app.chat_input[0].set_value("Find a riverside hotel in Kampot under $70 per room.").run()
+            process.assert_called_once_with("Find a riverside hotel in Kampot under $70 per room.", True)
+            self.assertEqual(len(app.chat_message), 2)
+            self.assertFalse(any(section.label == "What can I ask?" for section in app.expander))
+
+    def test_new_conversation_clears_an_unsent_help_draft_and_keeps_settings(self):
+        app = self.app
+        app.sidebar.checkbox(key="use_local_qwen").uncheck().run()
+        app.button(key="help_draft_question").click().run()
+        self.assertTrue(app.chat_input[0].proto.value)
+        app.sidebar.button[0].click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.chat_message)
+        self.assertTrue(app.chat_input[0].proto.set_value)
+        self.assertEqual(app.chat_input[0].proto.value, "")
+        self.assertFalse(app.sidebar.checkbox(key="use_local_qwen").value)

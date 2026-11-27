@@ -19,8 +19,14 @@ from tourism_chatbot.chatbot.engine import (
     RESET_REQUEST, TripRequest, WEEKDAYS, interpret_request, optional_follow_up,
 )
 from tourism_chatbot.chatbot.scope import validate_scope
-from tourism_chatbot.chatbot.trip_summary import SUMMARY_REQUEST, summarize_trip
+from tourism_chatbot.chatbot.trip_summary import (
+    ADMISSION_FOLLOWUP, SCHEDULE_REFERENCE, SUMMARY_REQUEST, latest_attractions, summarize_admission, summarize_trip,
+)
 from tourism_chatbot.recommendation.itinerary import ESTIMATE_NOTE, scheduled_lunch, visit_window
+from tourism_chatbot.recommendation.encoder_selection import (
+    DEFAULT_ATTRACTION_ENCODER, EXPANDED_CHECKPOINT, EXPANDED_ENCODER, EXPANDED_FILES_SHA256,
+    AttractionEncoderRanker, load_expanded_index,
+)
 from tourism_chatbot.recommendation.semantic import SemanticRanker
 from tourism_chatbot.recommendation.trip import (
     MIXED_STAY_PRICE, admission, recommend_trip, shared_pass, shared_ticket_notes,
@@ -48,7 +54,20 @@ EXAMPLES = (
     ("Accommodation", "Find peaceful riverside accommodation in Kampot."),
     ("Local food", "Where can I enjoy fresh seafood in Kep?"),
 )
+HELP_QUESTIONS = {
+    "Attractions": "Which waterfalls can I visit in Koh Kong?",
+    "Accommodation": "Find a riverside hotel in Kampot under $80 per room.",
+    "Food": "Find a vegan lunch in Kampot.",
+    "Trip Planning": "Plan an itinerary in Phnom Penh on Monday from 09:00 to 13:00.",
+    "Place Information": "When does the National Museum of Cambodia close?",
+    "Follow-up Questions": "Summarize my trip.",
+}
+CHAT_INPUT_KEY = "tourism_chat_input"
 DISCLAIMER = "Recommendations are based on our tourism dataset. Prices, opening hours, and availability may change."
+ATTRACTION_ENCODER_LABELS = {
+    DEFAULT_ATTRACTION_ENCODER: "Original pretrained SBERT (Default)",
+    EXPANDED_ENCODER: "Expanded fine-tuned SBERT (345 triplets)",
+}
 
 
 @st.cache_resource(show_spinner=False)
@@ -56,9 +75,48 @@ def read_catalogue(workbook_path, modified_ns):
     return load_catalogue(workbook_path)
 
 
-@st.cache_resource(show_spinner=False)
-def load_ranker(workbook_path, modified_ns):
+def configured_attraction_encoder():
+    mode = os.environ.get("EXPLORE_CAMBODIA_ATTRACTION_ENCODER", "").strip().casefold()
+    return mode if mode in ATTRACTION_ENCODER_LABELS else DEFAULT_ATTRACTION_ENCODER
+
+
+@st.cache_resource(show_spinner=False, max_entries=1)
+def _load_original_index(workbook_path, modified_ns):
     return SemanticRanker(read_catalogue(workbook_path, modified_ns))
+
+
+@st.cache_resource(show_spinner=False, max_entries=1)
+def _load_expanded_index(workbook_path, modified_ns, expanded_path, checkpoint_version):
+    # The version participates in the cache key so a restored checkpoint can be retried.
+    return load_expanded_index(read_catalogue(workbook_path, modified_ns), expanded_path)
+
+
+def checkpoint_version(path):
+    version = []
+    for filename in EXPANDED_FILES_SHA256:
+        try:
+            stat = (path / filename).stat()
+        except OSError:
+            version.append(None)
+        else:
+            version.append((stat.st_size, stat.st_mtime_ns))
+    return tuple(version)
+
+
+def load_ranker(workbook_path, modified_ns):
+    original = _load_original_index(workbook_path, modified_ns)
+    mode = st.session_state.get("attraction_encoder", configured_attraction_encoder())
+    if mode != EXPANDED_ENCODER:
+        return original
+    checkpoint = os.environ.get("EXPLORE_CAMBODIA_EXPANDED_ENCODER_PATH")
+    try:
+        path = Path(checkpoint).expanduser().resolve() if checkpoint else EXPANDED_CHECKPOINT
+        version = checkpoint_version(path)
+    except (OSError, RuntimeError, ValueError) as error:
+        logger.warning("Invalid expanded checkpoint path. Using the original encoder: %s", error)
+        return original
+    expanded = _load_expanded_index(workbook_path, modified_ns, path, version)
+    return AttractionEncoderRanker(original, expanded) if expanded is not None else original
 
 
 @st.cache_resource(show_spinner=False)
@@ -70,10 +128,32 @@ def reset_pilot():
     st.session_state.pilot_request = TripRequest()
     st.session_state.pilot_messages = []
     st.session_state.pop("example_prompt", None)
+    st.session_state.clear_chat_draft = True
+
+
+def select_attraction_encoder():
+    reset_pilot()
+    st.session_state.pop("active_attraction_encoder", None)
+    st.session_state.encoder_switch_pending = True
+
+
+def activate_ranker(workbook_path, modified_ns):
+    ranker = load_ranker(workbook_path, modified_ns)
+    active = getattr(ranker, "attraction_encoder", DEFAULT_ATTRACTION_ENCODER)
+    previous = st.session_state.get("active_attraction_encoder")
+    if previous is not None and previous != active:
+        reset_pilot()
+        st.session_state.encoder_reset_notice = True
+    st.session_state.active_attraction_encoder = active
+    return ranker
 
 
 def queue_example(prompt):
     st.session_state.example_prompt = prompt
+
+
+def draft_example(question):
+    st.session_state[CHAT_INPUT_KEY] = question
 
 
 def display_text(text):
@@ -133,6 +213,8 @@ def literal_dollars(text):
 
 
 def clock_time(minutes):
+    if minutes > 1440:
+        return f"{(minutes // 60) % 24:02d}:{minutes % 60:02d} next day"
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
@@ -209,7 +291,7 @@ def render_attractions(places, visitor, evidence=None, visit=None):
             render_links(place, source=place.source_url)
 
 
-def render_accommodations(stays, evidence, statuses, requested_unit="", budget_units=None):
+def render_accommodations(stays, evidence, statuses, requested_unit="", budget_units=None, estimates=None):
     st.markdown("**Places to stay**")
     for stay in stays:
         with st.container(border=True):
@@ -240,6 +322,8 @@ def render_accommodations(stays, evidence, statuses, requested_unit="", budget_u
                 if rooms:
                     display_fact("Listed room options", rooms)
             display_budget_status(stay, statuses)
+            if estimate := (estimates or {}).get(stay):
+                display_fact("Estimated stay cost", estimate)
             if stay.max_guests:
                 display_fact("Maximum listed room capacity", f"{stay.max_guests} guests")
             render_links(stay, website=stay.website_url, booking_links=True)
@@ -266,7 +350,6 @@ def render_food(places, evidence, statuses, heading="Food places"):
             if place.meals and not (detail and "Listed meal options include" in detail):
                 display_fact("Meals", place.meals)
             render_links(place, website=place.website_url, source=place.source_url)
-    st.info(FOOD_NOTE)
 
 
 def generate_locally(*args, **kwargs):
@@ -281,6 +364,9 @@ def process_message(message, use_generation):
     request = st.session_state.pilot_request
     if SUMMARY_REQUEST.fullmatch(message.strip()):
         return {"role": "assistant", "content": summarize_trip(request, st.session_state.pilot_messages)}
+    if ADMISSION_FOLLOWUP.fullmatch(message.strip()) and "attractions" in request.sections:
+        previous = latest_attractions(request, st.session_state.pilot_messages)
+        return {"role": "assistant", "content": summarize_admission(request, previous, message)}
     try:
         modified_ns = WORKBOOK.stat().st_mtime_ns
         catalogue = read_catalogue(WORKBOOK, modified_ns)
@@ -292,16 +378,25 @@ def process_message(message, use_generation):
         return {"role": "assistant", "content": "\n".join(filter(None, (scope.answer, scope.notice))), "links": scope.links}
     if scope.discovery:
         try:
-            answer = suggest_destinations(scope.discovery, catalogue, load_ranker(WORKBOOK, modified_ns))
+            answer = suggest_destinations(scope.discovery, catalogue, activate_ranker(WORKBOOK, modified_ns))
         except (ImportError, OSError, RuntimeError, ValueError):
             logger.exception("Could not rank destinations")
             answer = "I couldn’t compare destinations right now. Try choosing one from the workbook: " + ", ".join(catalogue.destinations) + "."
         return {"role": "assistant", "content": answer}
     generate = generate_locally if use_generation else None
-    if clarification := interpret_request(request, scope.message, catalogue.destinations, generate):
+    previous_attractions = ()
+    parser_message = scope.message
+    if "attractions" in request.sections and SCHEDULE_REFERENCE.search(parser_message):
+        previous = latest_attractions(request, st.session_state.pilot_messages)
+        if previous:
+            previous_attractions = tuple(previous.attractions)
+            parser_message = SCHEDULE_REFERENCE.sub(r"Plan\1 attractions", parser_message, count=1)
+    previous_destination = request.destination
+    if clarification := interpret_request(request, parser_message, catalogue.destinations, generate):
         return {"role": "assistant", "content": "\n".join(filter(None, (clarification, scope.notice))), "links": scope.links}
     try:
-        results = recommend_trip(catalogue, load_ranker(WORKBOOK, modified_ns), request)
+        options = {"previous_attractions": previous_attractions} if previous_attractions and request.destination == previous_destination else {}
+        results = recommend_trip(catalogue, activate_ranker(WORKBOOK, modified_ns), request, **options)
     except (ImportError, OSError, RuntimeError, ValueError):
         logger.exception("Could not load the Sentence-BERT model or rank results")
         return {"role": "assistant", "content": "I couldn’t load the ranking model. Check the setup in the README and try again."}
@@ -313,6 +408,9 @@ def process_message(message, use_generation):
         conditional = len(results.food_alternatives)
         notice = f"I found {conditional} conditional food {'alternative' if conditional == 1 else 'alternatives'} for {request.destination}."
         content = f"{content}\n{notice}" if count else notice
+    if any(place.min_price_usd is not None or place.max_price_usd is not None or place.price_level
+           for place in (*results.food, *results.food_alternatives)):
+        content += f"\n{FOOD_NOTE}"
     if scope.notice:
         content += "\n" + scope.notice
     attraction_search = request.searches.get("attractions")
@@ -331,11 +429,25 @@ def process_message(message, use_generation):
             continue
         value = "unavailable because of missing ticket information" if total is None else f"${total:g}"
         content += f"\nEstimated admission for one {label} visitor · {value}."
+        if total is not None and request.travellers and request.travellers > 1 and not request.children:
+            content += f"\nEstimated admission for {request.travellers} {label} visitors · ${total * request.travellers:g}."
     if results.admission_totals:
         content += "\nAllow separately for transport, food, stays, and optional fees."
     for category in results.empty:
         content += f"\nI couldn’t find {category} that matched your request."
     stay_search = request.searches.get("accommodations")
+    if stay_search and "accommodations" in request.sections:
+        guests = stay_search.guests or request.travellers
+        details = [f"{guests} guests" if guests else "", f"{request.nights} nights" if request.nights is not None else ""]
+        if stay_search.budget is not None:
+            bound = "under" if stay_search.strict_budget else "up to"
+            total = stay_search.stay_budget_basis == "stay"
+            unit = (f" per {stay_search.price_unit}" if stay_search.price_unit and
+                    (not total or stay_search.stay_budget_per_unit) else " for the listed room or beds" if total else "")
+            basis = " for the stay" if total else " per night"
+            details.append(f"{bound} ${stay_search.budget:g}{unit}{basis}")
+        if any(details):
+            content += "\nAccommodation search · " + " · ".join(filter(None, details)) + "."
     if results.accommodations and stay_search and stay_search.nightly_budget:
         content += "\nI compared your nightly cap with the listed bed or room prices shown below. Confirm the nightly rate and availability."
     evidence = {}
@@ -417,6 +529,7 @@ def render_message_results(message):
             results.accommodations, evidence, results.budget_statuses.get("accommodations", {}),
             message.get("stay_price_unit", ""),
             getattr(results, "stay_budget_units", {}),
+            getattr(results, "stay_estimates", {}),
         )
     if results.food:
         render_food(results.food, evidence, results.budget_statuses.get("food", {}))
@@ -430,10 +543,6 @@ def render_message_results(message):
 
 
 def render_sidebar():
-    try:
-        destinations = read_catalogue(WORKBOOK, WORKBOOK.stat().st_mtime_ns).destinations
-    except (BadZipFile, OSError, ValueError):
-        destinations = ()
     with st.sidebar, st.container(key="explore-sidebar"):
         st.header("Explore Cambodia")
         st.button("New conversation", icon=":material/add:", width="stretch", on_click=reset_pilot)
@@ -442,19 +551,62 @@ def render_sidebar():
         st.markdown("- Attractions and landmarks\n- Places to stay\n- Local food and dining\n- Personalized itineraries")
         st.divider()
         st.markdown("**Destination coverage**")
-        if destinations:
-            st.write(f"{len(destinations)} tourism destinations")
-            with st.expander("View supported destinations"):
-                st.markdown("\n".join(f"- {destination}" for destination in destinations))
-        else:
-            st.caption("The destination list is currently unavailable.")
+        coverage = st.container()
         st.divider()
         with st.expander("Advanced Settings"):
             use_generation = st.checkbox(
                 "Use local Qwen for interpretation and top explanations", value=True, key="use_local_qwen",
             )
-            st.caption("First use downloads the local models. Conversation stays in this browser session.")
-    return use_generation
+            choice = st.selectbox(
+                "Attraction encoder", tuple(ATTRACTION_ENCODER_LABELS),
+                index=tuple(ATTRACTION_ENCODER_LABELS).index(configured_attraction_encoder()),
+                format_func=ATTRACTION_ENCODER_LABELS.__getitem__, key="attraction_encoder",
+                on_change=select_attraction_encoder,
+            )
+            status = st.empty()
+            status.caption("The attraction encoder loads on the first recommendation.")
+            st.caption("The pretrained local models may download on first use. Settings stay in this browser session.")
+    return use_generation, choice, coverage, status
+
+
+def render_destination_coverage(coverage, help_coverage=None):
+    try:
+        destinations = read_catalogue(WORKBOOK, WORKBOOK.stat().st_mtime_ns).destinations
+    except (BadZipFile, OSError, ValueError):
+        coverage.caption("The destination list is currently unavailable.")
+        if help_coverage is not None:
+            help_coverage.caption("The destination list is currently unavailable.")
+        return
+    with coverage:
+        st.write(f"{len(destinations)} tourism destinations")
+        with st.expander("View supported destinations"):
+            st.markdown("\n".join(f"- {destination}" for destination in destinations))
+    if help_coverage is not None:
+        help_coverage.caption(f"{len(destinations)} supported destinations · {', '.join(destinations)}.")
+
+
+def refresh_attraction_encoder():
+    try:
+        activate_ranker(WORKBOOK, WORKBOOK.stat().st_mtime_ns)
+    except (ImportError, OSError, RuntimeError, ValueError):
+        logger.exception("Could not initialize the attraction encoder")
+        st.session_state.pop("active_attraction_encoder", None)
+        return False
+    return True
+
+
+def render_encoder_status(status, selected, reset_notice, encoder_ready):
+    with status.container():
+        if not encoder_ready:
+            st.warning("The attraction encoder could not load. Check the dataset and model setup in the README.")
+        elif active := st.session_state.get("active_attraction_encoder"):
+            st.caption(f"Active attraction encoder: {ATTRACTION_ENCODER_LABELS[active]}")
+            if selected != active:
+                st.warning("The expanded checkpoint could not load. Attractions are using the original encoder.")
+        else:
+            st.caption("The attraction encoder loads on the first recommendation.")
+        if reset_notice:
+            st.info("A new conversation has started. Previous trip preferences were cleared.")
 
 
 def render_welcome():
@@ -471,15 +623,39 @@ def render_welcome():
                 f"**{title}**\n\n{question}", key=f"example_{title.lower().replace(' ', '_')}",
                 width="stretch", on_click=queue_example, args=(question,),
             )
+    with st.expander("What can I ask?", key="question_help"):
+        category = st.selectbox("Question category", tuple(HELP_QUESTIONS), key="help_category")
+        if category == "Follow-up Questions":
+            st.caption("Try this after getting recommendations or an itinerary.")
+        question = HELP_QUESTIONS[category]
+        st.button(
+            literal_dollars(question), key="help_draft_question", width="stretch",
+            on_click=draft_example, args=(question,), help="Put this question in the chat input.",
+        )
+        st.caption("Select the question to fill the chat input. Edit it before sending.")
+        st.caption(
+            "Budgets in USD · Total stay covers all nights. Per room per night covers one room for one night. "
+            "For dorms, use per bed per night. For food, use per person for a meal or per dish for one item."
+        )
+        help_coverage = st.empty()
+        st.caption("Listed prices are estimates. Live prices, availability and complete trip costs are unverified.")
+        return help_coverage
 
 
 def render_chat():
     if "pilot_messages" not in st.session_state:
         reset_pilot()
     st.html(Path(__file__).with_name("welcome.css"))
-    use_generation = render_sidebar()
+    use_generation, selected, coverage, status = render_sidebar()
+    switched = st.session_state.pop("encoder_switch_pending", False)
+    encoder_ready = True
+    if selected == EXPANDED_ENCODER and "active_attraction_encoder" in st.session_state:
+        # A restored or replaced checkpoint can change the active encoder mid-session.
+        encoder_ready = refresh_attraction_encoder()
+    if st.session_state.pop("clear_chat_draft", False):
+        st.session_state[CHAT_INPUT_KEY] = ""
     with st.bottom:
-        prompt = st.chat_input("Ask me about your trip to Cambodia...", max_chars=500)
+        prompt = st.chat_input("Ask me about your trip to Cambodia...", key=CHAT_INPUT_KEY, max_chars=500)
         with st.container(key="chat-disclaimer", gap=None):
             st.caption(DISCLAIMER)
 
@@ -489,10 +665,20 @@ def render_chat():
         reset_pilot()
         prompt = None
 
-    if not (st.session_state.pilot_messages or prompt):
-        render_welcome()
-        return
+    help_coverage = None
+    if st.session_state.pilot_messages or prompt:
+        render_conversation(prompt, use_generation)
+    else:
+        help_coverage = render_welcome()
+    render_destination_coverage(coverage, help_coverage)
+    if switched:
+        status.caption("Loading the selected attraction encoder…")
+        encoder_ready = refresh_attraction_encoder()
+    reset_notice = st.session_state.pop("encoder_reset_notice", False)
+    render_encoder_status(status, selected, switched or reset_notice, encoder_ready)
 
+
+def render_conversation(prompt, use_generation):
     st.title("Explore Cambodia")
     for message in st.session_state.pilot_messages:
         with st.chat_message(message["role"]):

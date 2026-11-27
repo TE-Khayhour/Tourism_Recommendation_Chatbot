@@ -54,6 +54,27 @@ class WorkbookScopeTests(unittest.TestCase):
         self.assertIn("one destination at a time", self.submit("Plan a trip to Siem Reap and Bangkok.")[1])
         self.assertIn("Which destination", self.submit("Only two hours.")[1])
 
+    def test_lowercase_countries_and_cities_do_not_reuse_the_last_destination(self):
+        self.assertIsNone(self.submit("Recommend attractions in Siem Reap.")[1])
+        for prompt, place in (("find me some places in china", "China"), ("what about beijing", "Beijing"),
+                              ("find attractions in hanoi", "Hanoi")):
+            with self.subTest(prompt=prompt):
+                self.assertIn(f"{place} is not covered", self.submit(prompt)[1])
+        self.assertIn("destination “imaginaryland”", self.submit("Recommend attractions in imaginaryland")[1])
+
+    def test_catalogue_count_and_list_use_beaches_instead_of_islands(self):
+        beaches = [replace(self.temple, attraction_id=str(i), name=f"Coast {i}",
+                           category="Beach & Island", sub_category="Beach & Coastline") for i in range(5)]
+        island = replace(self.temple, name="Island Cove", category="Beach & Island", sub_category="Island & Cove")
+        self.catalogue.attractions[:] = beaches + [island]
+        self.assertIn("lists 5 beach and coastline attractions", self.submit("How many beach attractions in Siem Reap?")[1])
+        listing = self.submit("List all beaches in Siem Reap.")[1]
+        self.assertEqual(listing.count("• "), 5)
+        self.assertNotIn(island.name, listing)
+        self.assertIn("lists 6 Beach & Island attractions", self.submit(
+            "How many attractions in the Beach & Island category in Siem Reap?"
+        )[1])
+
     def test_province_names_and_romanizations_are_recognized_separately_from_coverage(self):
         for message, name in (
             ("What are the best places to visit in Ratanakiri?", "Ratanakiri"),
@@ -149,6 +170,45 @@ class WorkbookScopeTests(unittest.TestCase):
         self.assertIn("08:00–17:00", answer)
         self.assertIn("can’t confirm real-time opening status", answer)
         self.assertEqual(self.request, before)
+
+    def test_visit_quantities_stay_in_the_itinerary_parser(self):
+        for quantity in ("four attractions", "4 attractions", "four historical temples", "4 more stops",
+                         "the four tourist attractions", "another four museums"):
+            with self.subTest(quantity=quantity):
+                self.request = TripRequest()
+                scope, reply = self.submit(
+                    "Plan a one-day trip in Siem Reap from 8 AM to 5 PM. I am an international "
+                    f"visitor with a $40 admission budget and want to visit {quantity}."
+                )
+                self.assertEqual(scope.answer, "")
+                self.assertIsNone(reply)
+                self.assertEqual(self.request.stops, 4)
+                self.assertEqual(self.request.searches["attractions"].budget, 40)
+
+    def test_numbered_venue_names_still_resolve_as_places(self):
+        self.catalogue.attractions.append(replace(self.temple, attraction_id="numbered", name="Four Historical Temples"))
+        self.assertIn("Four Historical Temples is in Siem Reap.", self.submit(
+            "How much does it cost to visit Four Historical Temples in Siem Reap?"
+        )[1])
+        self.assertIn("couldn’t find “Seven Lanterns Museum”", self.submit(
+            "How much does it cost to visit Seven Lanterns Museum in Siem Reap?"
+        )[1])
+        self.assertIsNone(self.submit("I want to visit a museum in Siem Reap.")[1])
+
+    def test_opening_time_and_admission_identify_the_requested_venue(self):
+        for prompt in (
+            "What is the admission fee and opening time for the Golden Lotus Sky Museum in Phnom Penh?",
+            "What are the opening times at Golden Lotus Sky Museum in Phnom Penh?",
+            "What is the closing time of Golden Lotus Sky Museum in Phnom Penh?",
+        ):
+            with self.subTest(prompt=prompt):
+                scope, reply = self.submit(prompt)
+                self.assertIn("Golden Lotus Sky Museum” in the tourism workbook", reply)
+                self.assertFalse(scope.links)
+        _, reply = self.submit("What is the admission fee and opening time for the Royal Palace in Phnom Penh?")
+        self.assertIn("Royal Palace and Gallery is in Phnom Penh.", reply)
+        self.assertIn("08:00–17:00", reply)
+        self.assertIn("Listed admission", reply)
 
     def test_international_admission_budget_preserves_interest_and_groups_pass_stops(self):
         other = replace(self.temple, name="Second Ancient Temple", attraction_id="second")

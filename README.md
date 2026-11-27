@@ -2,6 +2,18 @@
 
 A personalized Cambodia tourism recommendation chatbot for a university ML project.
 
+## Architecture
+
+Streamlit passes each request to the chatbot’s scope and preference engine.
+The engine resolves direct workbook questions and applies destination,
+activity, visitor, budget and time constraints. The production recommender
+defaults to the original pinned Sentence-BERT MiniLM encoder to rank eligible
+workbook records and schedules visits against listed hours when requested.
+Optional local Qwen helps interpret some requests and selects excerpts from
+the workbook records already chosen for display. The app also supports
+deterministic workbook explanations. The initial fine-tuned epoch 03 is a locked
+offline checkpoint. Expanded epoch 01 is available as an opt-in attraction model.
+
 ## Install and run
 
 The verified reference is Windows x64 with Python 3.14.7 and Streamlit 1.66.1.
@@ -74,6 +86,9 @@ After you save the workbook, the next chat request uses the updated records.
 Food cards show the listed price level, USD range, and price unit when available.
 Use an example question card or type into the chat. The sidebar shows the
 destinations covered by the dataset, with the Qwen setting under **Advanced Settings**.
+Open **What can I ask?** below the welcome cards to browse example questions,
+budget units and coverage. Select a question there to put it in the chat input
+for editing before you send it. [User question guide](docs/user_question_guide.md)
 
 Try these requests in separate conversations:
 
@@ -216,10 +231,10 @@ For "near [attraction]", the app can prioritize records with coordinates and
 uses districts for food records.
 
 An unspecified food budget uses a stated per-person meal assumption. A
-per-dish request compares dish prices directly. If there is no matching
-per-person price, the app can list separately labeled per-dish alternatives
-with a qualifying individual dish price. Meal totals need separate
-confirmation.
+per-dish request compares dish prices directly. The app can also show
+separately labeled per-dish alternatives with a qualifying individual
+dish price, alongside per-person matches when available. Meal totals
+need separate confirmation.
 
 An unqualified attraction budget defaults to total admission for all selected
 stops, per visitor. Say "per attraction" to set an individual limit. A change to
@@ -263,6 +278,31 @@ The cards link to sources and maps where available. Staying and dining notes dir
 travellers to check current rates, room availability, and menus. The app gives
 suggestions using listed prices and hours. Check current prices, hours, ticket
 terms, and availability before travelling.
+
+### Budget and itinerary follow-ups
+
+- Use `$150`, `150$`, `USD 150`, or `150 dollars`. An explicit new category request
+  takes over from an unanswered question for another category. Lodging and meal
+  price searches do not require a visitor ticket category.
+- Specify lodging nights separately from trip days. For a multi-night stay, say
+  whether a cap covers the entire stay, a room per night, or a bed per night.
+  Stay estimates use one suitable shared room or one dorm bed per guest when
+  those assumptions can be applied. Confirm capacity, the specific room or beds,
+  exact rates and availability. Property-wide ranges do not establish a group rate.
+- For a meal budget, per-person matches and conditional per-dish options appear
+  separately. Add `per dish` to filter by listed dish price. Dish prices alone
+  cannot establish a full meal cost.
+- Try “How much would that cost for one day?” after an attraction shortlist.
+  “Schedule those temples in one day” tries to keep the same places and explains
+  any omissions. “How many beach attractions in Preah Sihanouk?” counts workbook
+  Beach & Coastline entries. Ask for the Beach & Island category to count that
+  broader group, or use “list all” to see individual records.
+- The overall trip budget stays separate from section caps. The app can show
+  known group admission and conditional lodging estimates. Meal quantities,
+  transport and other unknown costs can prevent an overall affordability estimate.
+  Broad itineraries consider category variety, active visit and transfer minutes,
+  listed hours and approximate dawn or dusk windows where supported. Confirm
+  actual experience times. Explicit activity or venue preferences still apply.
 
 ## Models
 
@@ -337,9 +377,10 @@ disk space, and permission to write the cache directory. No API key is required.
 
 ## Evaluation and formal ML work
 
-The current evaluator is a workbook verification and ranker-comparison tool.
-It runs keyword and semantic rankers through shared application rules.
-A separate three-arm formal evaluation is planned.
+The workbook verification tool runs keyword and semantic rankers through
+shared application rules. The completed controlled retrieval experiments and
+chatbot comparisons have separate reports and fixed evidence.
+[Research handover and results](docs/final_research_handover.md)
 
 Run the requests from the project brief, follow-ups, and a no-match itinerary
 offline with the same workbook search and scheduling functions as Streamlit.
@@ -398,6 +439,153 @@ RAG explanation, check both whether its detail appears in the selected workbook
 record and whether that detail explains the match. Track skipped explanations
 as well. Record the workbook version and model revisions with the results.
 
+## Phase 4A review and Phase 4B baselines
+
+The local [preparation report](data/fine_tuning_preparation.md) records the
+frozen workbook, reviewed triplets and labels, and their provenance. The
+[baseline report](data/evaluation/baseline_report.md) covers the offline
+keyword, original MiniLM, and adapted hybrid ranking comparison.
+
+```powershell
+.\.venv\Scripts\python.exe -B scripts/finalize_attraction_review.py
+.\.venv\Scripts\python.exe -B scripts/evaluate_attraction_baselines.py validation
+.\.venv\Scripts\python.exe -B scripts/evaluate_attraction_baselines.py freeze-test
+```
+
+These commands use the approved workbook path from the evaluation manifest.
+Use `--workbook` if the exact file is stored at a different path. The
+evaluator requires the local pinned MiniLM snapshot. Existing baseline
+outputs are preserved, so reruns need a separate evaluation directory.
+The final-test command freezes rankings and timings without scoring test
+labels. The adapted offline hybrid uses common candidate pools. The
+Streamlit app and the existing replay evaluator retain their own workflow.
+
+## Phase 4C MiniLM pilot
+
+The [fine-tuning report](data/evaluation/fine_tuning_report.md) records the
+CUDA BF16 smoke test, three training epochs, and validation-only checkpoint
+selection. The pilot uses the frozen Phase 4B inputs and results.
+
+```powershell
+.\.venv\Scripts\python.exe -B scripts/train_attraction_encoder.py
+```
+
+The script saves experiment records under `data/evaluation/phase4c/` and
+model snapshots under `artifacts/models/phase4c_minilm_pilot/`. Existing
+run directories are preserved. The pilot checkpoint is for offline
+validation. The production chatbot continues to load the original model.
+
+## Phase 4D held-out attraction evaluation
+
+The [final recommendation evaluation](data/evaluation/final_recommendation_evaluation.md)
+compares A–E on the locked ten-query test set. The workbook, epoch-03
+checkpoint, and prior results are verified by checksum. Run the ranking
+freeze before opening annotations through the scoring command:
+
+```powershell
+.\.venv\Scripts\python.exe -B scripts/evaluate_final_attractions.py freeze
+.\.venv\Scripts\python.exe -B scripts/evaluate_final_attractions.py score
+```
+
+The commands preserve existing outputs under `data/evaluation/phase4d/`.
+The report covers offline retrieval performance. The production chatbot
+continues to use the original encoder.
+
+## Phase 4E chatbot and RAG evaluation
+
+The [RAG evaluation report](data/evaluation/rag_evaluation_report.md)
+compares the production chatbot with an attraction-only epoch-03
+configuration using a local, isolated replay. It records the frozen rubric,
+full replies and Qwen traces, initial assessments, service timings, and
+the original and completed manual review CSVs under
+`data/evaluation/phase4e/`. The production encoder remains unchanged.
+The report includes reproduction commands.
+
+## Phase 4F chatbot reliability
+
+The chatbot resolves named workbook places for admission, opening hours,
+and description questions. It asks for clarification when it cannot
+identify a venue or distinguish the requested place type. Live performance
+times and ticket availability require confirmation from the venue.
+
+The itinerary parser accepts times such as `7:30 p.m.`, `noon`, and
+`11 p.m. to 1 a.m.`. It checks whether explicit stop counts and per-stop
+durations can fit before building a schedule. Focused workbook questions
+can show multiple supported facts without adding unrelated places.
+
+For explicit snorkeling requests, the shortlist requires workbook evidence
+of the activity. Island-only requests also require catalogue location or
+attraction-type evidence for an island. Live water conditions and service
+availability require local confirmation.
+
+The [Phase 4F report](data/evaluation/reliability_improvement_report.md)
+and [evaluation addendum](data/evaluation/phase4f/evaluation_addendum.md)
+record the initial evaluation and follow-up separately. RF02 was excluded
+because its coverage premise was incorrect. On the 14 valid supplementary
+cases, the baseline passed 6 and Phase 4F passed 14. The final known-case
+replay passed the ten core assessments and six edge assessments under the
+original rubric. These known-case and developer-designed evaluations are
+limited to workbook-backed behavior. The completed manual review records
+30 Agree decisions and 30 reviewer notes. The numerical results are
+unchanged.
+[Completed Phase 4F manual review](data/evaluation/phase4f/final_review/phase4f_manual_review_completed.xlsx)
+
+The offline attraction comparison and the end-to-end chatbot checks
+measure different outcomes. Offline metrics depend on judgment coverage
+and the eligible pool. The chatbot checks also cover interpretation,
+constraints and visible answers. They do not measure participant
+satisfaction or verify current prices, opening hours or availability.
+
+## Attraction encoder configuration
+
+The original pretrained MiniLM remains the recommended production default.
+Expanded epoch 01 led the adapted-hybrid ranking on the fresh Phase 5D held-out
+set (NDCG@3 0.6688 versus 0.5901 for the original hybrid), then passed 9/10 core
+chatbot cases versus 10/10 for the original. It missed the requested elevated
+mangrove walk and lookout in Koh Kong. Both configurations passed all six edge
+cases and 14 valid supplementary cases.
+[Phase 5D.6 integration and decision](data/evaluation/phase5d/production_integration/production_integration_report.md)
+
+In the sidebar, open **Advanced Settings**. Below the Qwen checkbox, choose
+**Original pretrained SBERT (Default)** or **Expanded fine-tuned SBERT
+(345 triplets)**. The caption reports which encoder actually loaded. Changes
+take effect in the current session without restarting Streamlit. Changing
+the selection starts a fresh conversation and clears previous trip
+preferences, budgets and pending questions. **New conversation** does the
+same while preserving the selected encoder and Qwen setting.
+
+On startup, the welcome screen and chat input load before model
+initialization. The sidebar shows that the selected encoder is waiting to
+load. First use of ranked recommendations or an explicit encoder switch
+initializes the relevant index. The sidebar then displays the active
+encoder. The first ranked request can take longer, and a missing local
+pretrained snapshot may require a download.
+
+Install the full locked expanded checkpoint directory at
+`data/evaluation/phase5d/training_run/checkpoints/epoch-01`. If it lives
+elsewhere, set `EXPLORE_CAMBODIA_EXPANDED_ENCODER_PATH` to its directory
+before launch. The loader checks the locked files and displays a warning
+and **Original pretrained SBERT** as active when expanded cannot load.
+Check the entire folder, including tokenizer and pooling files. The app
+can retry when an updated checkpoint file is detected on a later rerun.
+Accommodation and food always use original MiniLM. The app caches the
+original index and at most one expanded attraction index per process.
+
+For scripted runs, `EXPLORE_CAMBODIA_ATTRACTION_ENCODER=expanded-epoch-01`
+sets the initial selection. Without that override, new sessions start on
+the original. The optional expanded checkpoint is supplied separately.
+
+The [demonstration notebook](notebooks/sentence_bert_training_and_evaluation.ipynb)
+loads the saved 53- and 345-triplet experiments, their separate held-out
+results, and the production replay. It compares all three encoders locally
+on a new query. Running the notebook performs inference only. Use the project
+Jupyter kernel with access to the pinned pretrained model, Phase 4C epoch 03
+and Phase 5D epoch 01. The notebook needs IPython and Matplotlib in addition
+to the application libraries. The app requirements cover the chatbot. For the
+notebook, use an existing Jupyter setup and a project kernel with `ipykernel`
+and access to Matplotlib. The verified Windows project kernel reused Matplotlib
+from the same-version base Python installation.
+
 ## Regression testing
 
 ```powershell
@@ -408,8 +596,17 @@ For the full Streamlit conversation replay, provision the pinned model
 snapshots and run:
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/check_workbook_scope.py --cases scripts/cases/workbook_pilot_scope_cases.json scripts/cases/workbook_pilot_generalization_cases.json --output data/workbook_scope_replay.json
+.\.venv\Scripts\python.exe scripts/check_workbook_scope.py --cases scripts/cases/workbook_pilot_scope_cases.json --output data/workbook_scope_submission_replay.json
 ```
+
+Use a new output path for every run. The [manual acceptance checklist](docs/final_acceptance_test.md)
+covers both encoders and fallback. Reproduce the formal runs in a separate
+workspace with approved inputs. See the Phase 4C trainer and Phase 4D
+freeze/score commands above. For the expanded study, use the locally archived
+adapters in `data/evaluation/phase5d/training_tools/` and
+`data/evaluation/phase5d/evaluation_tools/` with the frozen inputs and recorded
+configuration. The [handover tables](docs/final_results_tables.md) link to
+the saved results for reproduction without training.
 
 ## Project structure
 
@@ -421,6 +618,27 @@ snapshots and run:
 | `scripts/` and `scripts/cases/` | Workbook evaluator, Streamlit replay, and case definitions |
 | `archive/` | Historical Guided fixture and renderer, unused prompt templates, and development notes |
 | `data/` and `artifacts/models/` | Local workbook, reports, and ignored model snapshots |
+
+## Submission files
+
+Submit application source, configuration, requirements, tests, evaluation
+scripts, the notebook and the documentation. Distribute the frozen workbook
+and locked checkpoint directories separately through a course-approved
+private share, subject to dataset and model permissions. Put the workbook
+under `data/` using its documented filename. Place Phase 4C epoch 03 under
+`artifacts/models/phase4c_minilm_pilot/epoch-03` for the demonstration notebook
+and Phase 5D epoch 01 at the expanded path above. Share the complete
+checkpoint folders and original SHA-256 manifests. Verify the workbook with
+`Get-FileHash -Algorithm SHA256 data/Cambodia_Tourism_Dataset_Updated_Final.xlsx`.
+The approved hash is
+`bff7949446f8b0d17fc9c36e0d080c7868302ea563b3c4f2423e73bd03382779`.
+Obtain base models by the pinned download or offline-cache instructions.
+
+Keep historical evaluation evidence and completed reviews in the private
+research archive. The notebook also needs the saved results at their
+original paths. Keep virtual environments, caches, recovery archives,
+credentials and participant data outside the code submission.
+[Handover](docs/final_research_handover.md) · [Acceptance test](docs/final_acceptance_test.md) · [Submission verification](docs/final_submission_readiness.md)
 
 ## Historical development material
 

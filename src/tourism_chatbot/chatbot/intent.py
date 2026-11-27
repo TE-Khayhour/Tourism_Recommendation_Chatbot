@@ -29,6 +29,7 @@ VENUE_SECTIONS = {
     "attractions": r"attractions?",
 }
 ACTIVITY_TYPES = {
+    "snorkeling": r"snorkel(?:l?ing|s)?",
     "swimming": r"swim(?:ming|s)?", "cycling": r"cycl(?:e|ing)|biking", "kayaking": r"kayak(?:ing|s)?",
     "hiking": r"hik(?:e|es|ing)|trek(?:s|king)?",
     "sunset": r"sunsets?|sun\s+set", "sunrise": r"sunrises?|sun\s+rise",
@@ -44,6 +45,9 @@ ACTIVITY_TYPES = {
     "scenic sightseeing": r"scenic (?:sightseeing|places?|views?|spots?)|panoramic views?|viewpoints?",
 }
 ACTIVITY_REQUEST = re.compile(r"\b(?:" + "|".join(ACTIVITY_TYPES.values()) + r")\b", re.I)
+SNORKEL_MASK = re.compile(r"\bmasks?\b", re.I)
+UNDERWATER = re.compile(r"\b(?:underwater|(?:under|below|beneath)\s+(?:the\s+)?(?:water(?:['’]s surface)?|surface))\b", re.I)
+WATER_CONTEXT = re.compile(r"\b(?:underwater|water|ocean|sea|coral|reefs?|islands?|beach(?:es)?)\b", re.I)
 ACTIVITY_HOURS = {"sunrise": (5 * 60, 7 * 60), "sunset": (16 * 60, 19 * 60)}
 QUIET = r"quiet|peaceful|tranquil|serene|away from (?:the )?(?:busy|crowded) (?:tourist )?areas"
 CUISINE_TYPES = {
@@ -97,6 +101,12 @@ CLEAR = re.compile(
 TOPIC_CUE = re.compile(
     r"\b(?:learn about|interested in|want to understand|want to explore|places? related to)\b", re.I,
 )
+
+
+def uses_snorkel_mask(text):
+    """Recognize a mask for viewing underwater when the request supplies water context."""
+    return bool(SNORKEL_MASK.search(text) and UNDERWATER.search(text) and WATER_CONTEXT.search(text)
+                and not re.search(r"\b(?:scuba|free[ -]?div\w*|diving masks?)\b", text, re.I))
 
 
 @dataclass(frozen=True)
