@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 
 from tourism_chatbot.catalogue import Catalogue, CataloguePlace
+from tourism_chatbot.recommendation.embeddings import encode_text, load_encoder
 from tourism_chatbot.recommendation.semantic import SemanticRanker
 
 
@@ -48,14 +49,9 @@ class ExpandedAttractionIndex(SemanticRanker):
     """Build a local attraction-only index and use the existing cosine ranking."""
 
     def __init__(self, records: list[CataloguePlace], checkpoint: Path):
-        from sentence_transformers import SentenceTransformer
-
         self.positions = {record: index for index, record in enumerate(records)}
-        self.model = SentenceTransformer(str(checkpoint), device="cpu", local_files_only=True)
-        self.embeddings = self.model.encode(
-            [record.search_text for record in records],
-            normalize_embeddings=True, show_progress_bar=False,
-        )
+        self.model = load_encoder(checkpoint)
+        self.embeddings = encode_text(self.model, [record.search_text for record in records])
 
 
 def build_ranker(catalogue: Catalogue, mode: str, expanded_path: Path):

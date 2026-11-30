@@ -1,0 +1,3 @@
+# Experiment manifests hash these sources byte for byte.
+*.py text eol=lf
+data/evaluation/phase5d/review_tools/build_review.mjs text eol=lf

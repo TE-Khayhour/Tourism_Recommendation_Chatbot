@@ -1,4 +1,4 @@
-"""Index and rank the pilot catalogue with local Sentence-BERT embeddings."""
+"""Rank catalogue records with Sentence-BERT embeddings and visitor signals."""
 
 from collections import Counter
 import math
@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from typing import TypeVar
 
 from tourism_chatbot.catalogue import Accommodation, Catalogue, CataloguePlace, FoodPlace
-from tourism_chatbot.settings import EMBEDDING_FILES, EMBEDDING_MODEL, EMBEDDING_REVISION, model_directory
+from tourism_chatbot.recommendation.embeddings import encode_text, load_encoder
 
 
 def matches_kind(place: CataloguePlace, kind: str) -> bool:
@@ -67,21 +67,15 @@ Record = TypeVar("Record", CataloguePlace, Accommodation, FoodPlace)
 
 class SemanticRanker:
     def __init__(self, catalogue: Catalogue):
-        from sentence_transformers import SentenceTransformer
-
         records = [*catalogue.attractions, *catalogue.accommodations, *catalogue.food]
         self.positions = {record: index for index, record in enumerate(records)}
-        path = model_directory(EMBEDDING_MODEL, EMBEDDING_REVISION, EMBEDDING_FILES)
-        self.model = SentenceTransformer(str(path), device="cpu", local_files_only=True)
-        self.embeddings = self.model.encode(
-            [record.search_text for record in records],
-            normalize_embeddings=True, show_progress_bar=False,
-        )
+        self.model = load_encoder()
+        self.embeddings = encode_text(self.model, [record.search_text for record in records])
 
     def rank(self, candidates: Sequence[Record], interest: str, *, highlights: bool = False) -> list[Record]:
         if not candidates:
             return []
-        query = self.model.encode(interest, normalize_embeddings=True, show_progress_bar=False)
+        query = encode_text(self.model, interest)
         scores = self.embeddings[[self.positions[record] for record in candidates]] @ query
         return [record for record, _ in sorted(
             zip(candidates, scores),

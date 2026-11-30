@@ -602,21 +602,46 @@ snapshots and run:
 Use a new output path for every run. The [manual acceptance checklist](docs/final_acceptance_test.md)
 covers both encoders and fallback. Reproduce the formal runs in a separate
 workspace with approved inputs. See the Phase 4C trainer and Phase 4D
-freeze/score commands above. For the expanded study, use the locally archived
-adapters in `data/evaluation/phase5d/training_tools/` and
-`data/evaluation/phase5d/evaluation_tools/` with the frozen inputs and recorded
-configuration. The [handover tables](docs/final_results_tables.md) link to
-the saved results for reproduction without training.
+freeze/score commands above.
+
+### Expanded 345-triplet experiment
+
+| Stage | Source |
+| --- | --- |
+| Prepare the inherited Phase 4A data | [`build_dataset.py`](data/evaluation/preparation/build_dataset.py) |
+| Prepare and verify expanded review inputs | [`prepare.py`](data/evaluation/phase5d/review_tools/prepare.py), [`build_review.mjs`](data/evaluation/phase5d/review_tools/build_review.mjs), and [`verify.py`](data/evaluation/phase5d/review_tools/verify.py) |
+| Freeze the reviewed splits | [`freeze.py`](data/evaluation/phase5d/finalization_tools/freeze.py) |
+| Fine-tune and select the checkpoint on validation | [`train_expanded.py`](data/evaluation/phase5d/training_tools/train_expanded.py) |
+| Configure, freeze rankings, and score the held-out split | [`evaluate_heldout.py`](data/evaluation/phase5d/evaluation_tools/evaluate_heldout.py) |
+
+The training and evaluation scripts require the approved private workbook,
+frozen inputs, prior experiment manifests, pinned model snapshots, and
+checkpoints at their documented paths. To rerun the historical evaluation
+against its saved lock, use a separate workspace. The private Phase 5D
+archive contains the original source in
+`data/evaluation/phase5d/production_integration/recovery_checkpoint.zip`.
+Check it against `protected_inputs_before.json` and the `ranking_sources_sha256`
+entries in `heldout_evaluation/experimental_configuration.json`. The
+[handover tables](docs/final_results_tables.md) link to the saved results,
+which the demonstration notebook can load without retraining.
+
+With the approved private inputs installed, run the adapter tests with:
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest discover -s data/evaluation/phase5d/training_tools -v
+.\.venv\Scripts\python.exe -B -m unittest discover -s data/evaluation/phase5d/evaluation_tools -v
+```
 
 ## Project structure
 
 | Directory | Purpose |
 | --- | --- |
 | `app/` | Streamlit entry point, chat view, shared UI components, and styles |
-| `src/tourism_chatbot/` | Workbook catalogue, chatbot engine, local model integration, and recommendation logic |
+| `src/tourism_chatbot/` | Workbook preprocessing in `catalogue.py`, chatbot engine, and recommendation logic. Runtime feature extraction is in `recommendation/embeddings.py` and semantic ranking in `recommendation/semantic.py`. |
 | `tests/` | Regression tests for the live app and retained baseline |
 | `scripts/` and `scripts/cases/` | Workbook evaluator, Streamlit replay, and case definitions |
 | `archive/` | Historical Guided fixture and renderer, unused prompt templates, and development notes |
+| `data/evaluation/` | Expanded experiment source and local, separately shared evaluation inputs and results |
 | `data/` and `artifacts/models/` | Local workbook, reports, and ignored model snapshots |
 
 ## Submission files
