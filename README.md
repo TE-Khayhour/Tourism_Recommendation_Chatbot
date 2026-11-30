@@ -620,9 +620,10 @@ checkpoints at their documented paths. To rerun the historical evaluation
 against its saved lock, use a separate workspace. The private Phase 5D
 archive contains the original source in
 `data/evaluation/phase5d/production_integration/recovery_checkpoint.zip`.
-Check it against `protected_inputs_before.json` and the `ranking_sources_sha256`
-entries in `heldout_evaluation/experimental_configuration.json`. The
-[handover tables](docs/final_results_tables.md) link to the saved results,
+Restore the historical files, including empty placeholders listed in
+`protected_inputs_before.json`, and check them against that inventory and the
+`ranking_sources_sha256` entries in `heldout_evaluation/experimental_configuration.json`.
+The [handover tables](docs/final_results_tables.md) link to the saved results,
 which the demonstration notebook can load without retraining.
 
 With the approved private inputs installed, run the adapter tests with:
@@ -640,7 +641,7 @@ With the approved private inputs installed, run the adapter tests with:
 | `src/tourism_chatbot/` | Workbook preprocessing in `catalogue.py`, chatbot engine, and recommendation logic. Runtime feature extraction is in `recommendation/embeddings.py` and semantic ranking in `recommendation/semantic.py`. |
 | `tests/` | Regression tests for the live app and retained baseline |
 | `scripts/` and `scripts/cases/` | Workbook evaluator, Streamlit replay, and case definitions |
-| `archive/` | Historical Guided fixture and renderer, unused prompt templates, and development notes |
+| `archive/` | Historical Guided fixture, renderer, and development notes |
 | `data/evaluation/` | Expanded experiment source and local, separately shared evaluation inputs and results |
 | `data/` and `artifacts/models/` | Local workbook, reports, and ignored model snapshots |
 
