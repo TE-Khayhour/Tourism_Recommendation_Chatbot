@@ -34,7 +34,9 @@ def latest_attractions(request, messages):
 def summarize_admission(request, result, message):
     if result is None:
         return "Which attractions should I price? I can use the last recommendations for your current destination."
-    one_day = bool(re.search(r"\b(?:1|one|a|the same)\s+day\b", message, re.I))
+    one_day = bool(re.search(r"\b(?:1|one|a|the same)\s+day\b", message, re.I)) or (
+        result.plan is None and request.same_day_visits
+    )
     days = ([result.attractions] if one_day else
             [[visit.place for visit in day] for day in result.plan] if result.plan else None)
     lines = ["Listed admission for " + ", ".join(place.name for place in result.attractions) + "."]
@@ -62,6 +64,8 @@ def summarize_trip(request, messages):
     preferences = []
     if request.days:
         preferences.append(f"{request.days} {'day' if request.days == 1 else 'days'}")
+    elif request.same_day_visits:
+        preferences.append("same-day attraction visits")
     if request.nights is not None:
         preferences.append(f"{request.nights} {'night' if request.nights == 1 else 'nights'}")
     if request.travellers:

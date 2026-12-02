@@ -8,7 +8,8 @@ from tourism_chatbot.catalogue import Accommodation, CataloguePlace, FoodPlace
 from tourism_chatbot.chatbot.destinations import discovery_query, province_mentions
 from tourism_chatbot.chatbot.intent import CUISINE_TYPES, EXCLUSION_TYPES, QUIET, read_intent
 from tourism_chatbot.chatbot.engine import (
-    ATTRACTION, CLOCK, DURATION, FOLLOW_UP, NUMBER, PRICE, PRICE_UNIT, RESET_REQUEST, STOPS, STRICT_PRICE, VISITOR,
+    ATTRACTION, CLOCK, DURATION, FOLLOW_UP, NUMBER, PRICE, PRICE_UNIT, RESET_REQUEST, SAME_DAY_VISITS,
+    SEPARATE_VISIT_DAYS, STOPS, STRICT_PRICE, VISITOR,
     _clock_minutes, _search_section,
 )
 from tourism_chatbot.chatbot.explanations import relevant_details
@@ -345,7 +346,8 @@ def _fact_target(text):
     name = next(value for value in match.groups() if value is not None).strip(" .?!,")
     name = re.sub(r"^visit\s+", "", name, flags=re.I)
     name = re.sub(r"^(?:the )?(?:entrance|doors|gates) (?:at|of|to)\s+", "", name, flags=re.I)
-    if re.match(r"(?:in|near|around|for|where)\b", name, re.I):
+    if (SAME_DAY_VISITS.fullmatch(name) or SEPARATE_VISIT_DAYS.fullmatch(name)
+            or re.match(r"(?:in|near|around|for|where)\b", name, re.I)):
         return ""
     generic = _words(name).removeprefix("the ").removeprefix("a ").removeprefix("an ")
     if not generic or re.fullmatch(

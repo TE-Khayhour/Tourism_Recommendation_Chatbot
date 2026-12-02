@@ -428,9 +428,10 @@ def process_message(message, use_generation):
                 content += "\nWithout visit days, the budget check uses individual listed prices."
             continue
         value = "unavailable because of missing ticket information" if total is None else f"${total:g}"
-        content += f"\nEstimated admission for one {label} visitor · {value}."
+        visit_basis = " on an eligible same-day visit" if results.plan is None and request.same_day_visits else ""
+        content += f"\nEstimated admission for one {label} visitor{visit_basis} · {value}."
         if total is not None and request.travellers and request.travellers > 1 and not request.children:
-            content += f"\nEstimated admission for {request.travellers} {label} visitors · ${total * request.travellers:g}."
+            content += f"\nEstimated admission for {request.travellers} {label} visitors{visit_basis} · ${total * request.travellers:g}."
     if results.admission_totals:
         content += "\nAllow separately for transport, food, stays, and optional fees."
     for category in results.empty:

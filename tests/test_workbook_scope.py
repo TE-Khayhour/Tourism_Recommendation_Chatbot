@@ -35,6 +35,36 @@ class WorkbookScopeTests(unittest.TestCase):
         reply = scope.answer or interpret_request(self.request, scope.message, self.catalogue.destinations)
         return scope, reply
 
+    def test_same_day_budget_filters_shared_admission_without_an_itinerary(self):
+        museum = replace(self.temple, attraction_id="museum", name="History Museum", category="Museum & Memorial",
+                         sub_category="Museum", admission_price_foreign_usd=2, ticket_conditions="", extra_fee_note="")
+        independent = replace(self.temple, attraction_id="ruins", name="Historic Ruins",
+                              admission_price_foreign_usd=10, ticket_conditions="", extra_fee_note="")
+        second = replace(self.temple, attraction_id="second", name="Second Temple")
+        third = replace(self.temple, attraction_id="third", name="Third Temple")
+        self.catalogue = Catalogue([museum, independent, self.temple, second, third], [], [])
+        ranker = Mock()
+        ranker.rank.side_effect = lambda candidates, *args, **kwargs: list(candidates)
+
+        _, reply = self.submit(
+            "Recommend three historical attractions in Siem Reap for an international visitor to visit on the same day, "
+            "with a total admission budget of $40. Exclude museums."
+        )
+        self.assertIsNone(reply)
+        self.assertTrue(self.request.same_day_visits)
+        self.assertFalse(self.request.wants_plan)
+        result = recommend_trip(self.catalogue, ranker, self.request)
+        self.assertIsNone(result.plan)
+        self.assertEqual(result.attractions, [self.temple, second, third])
+        self.assertEqual(result.admission_totals, {"foreign": 37})
+
+        _, reply = self.submit("On different days instead.")
+        self.assertIsNone(reply)
+        self.assertFalse(self.request.same_day_visits)
+        result = recommend_trip(self.catalogue, ranker, self.request)
+        self.assertEqual(result.attractions, [independent])
+        self.assertEqual(result.admission_totals, {"foreign": 10})
+
     def test_unsupported_location_preserves_state_and_blocks_implicit_fallback(self):
         self.assertIsNone(self.submit("Recommend three historical attractions in Siem Reap.")[1])
         original = deepcopy(self.request)

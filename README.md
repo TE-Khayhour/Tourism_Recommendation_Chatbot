@@ -243,11 +243,12 @@ different one. The app asks whether to use Cambodian or international
 prices when that affects a budget. Unknown prices are excluded from budgeted
 results. Scheduled totals use shared-ticket prices where supported by the
 workbook, including same-day tickets and the listed Angkor Pass durations.
-For unscheduled shared-ticket results, the app shows an eligible same-day
-estimate. An unscheduled admission-budget filter uses the individual listed
-prices until visit days are known. An overall budget for attractions, stays,
-and food is recorded
-separately. The app shows component prices and says when it cannot verify
+For attraction recommendations, say “on the same day” to apply eligible
+shared tickets to the total admission filter without creating an itinerary.
+When visit days are unspecified, the filter uses individual listed prices and
+can show a conditional same-day estimate for the selected stops. An overall
+budget for attractions, stays, and food is recorded separately. The app shows
+component prices and says when it cannot verify
 a combined estimate. A total needs ticket categories and visitor counts,
 confirmed nightly rates and room or bed nights, and meal orders or dish
 quantities. Transport, taxes, and extras also need separate estimates.

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field, replace
 from collections import Counter
+from itertools import combinations
 import math
 import re
 
@@ -234,24 +235,49 @@ def _nearby(records, anchors, query):
     return records
 
 
-def _select_with_total_limit(ranked, request, search):
+def _affordable_indices(prices, count, search, fixed_cost=0):
     """Find the largest affordable count, then prefer higher-ranked places."""
-    prices = [admission(place, request.visitor) for place in ranked]
-    count = min(len(ranked), attraction_count(request))
+    count = min(len(prices), count)
     cheapest = sorted(prices)
-    while count and not _within_budget(round(sum(cheapest[:count]), 2), search):
+    while count and not _within_budget(round(fixed_cost + sum(cheapest[:count]), 2), search):
         count -= 1
-    selected, subtotal = [], 0.0
-    for index, place in enumerate(ranked):
+    selected, subtotal = [], fixed_cost
+    for index, price in enumerate(prices):
         if len(selected) == count:
             break
         remaining = count - len(selected) - 1
-        if len(ranked) - index - 1 >= remaining:
-            lowest_total = subtotal + prices[index] + sum(sorted(prices[index + 1:])[:remaining])
+        if len(prices) - index - 1 >= remaining:
+            lowest_total = subtotal + price + sum(sorted(prices[index + 1:])[:remaining])
             if _within_budget(round(lowest_total, 2), search):
-                selected.append(place)
-                subtotal += prices[index]
+                selected.append(index)
+                subtotal += price
     return selected
+
+
+def _select_with_total_limit(ranked, request, search, *, same_day):
+    prices = [admission(place, request.visitor) for place in ranked]
+    count = min(len(ranked), attraction_count(request))
+    shared = [index for index, place in enumerate(ranked) if same_day and shared_pass(place)]
+    if not shared:
+        return [ranked[index] for index in _affordable_indices(prices, count, search)]
+    if _within_budget(admission_total([ranked[:count]], request.visitor), search):
+        return ranked[:count]
+
+    # Only shared-ticket stops need to be considered together. Fill the remaining
+    # slots with the best affordable independent admissions for each ticket choice.
+    ordinary = [index for index in range(len(ranked)) if index not in shared]
+    ordinary_prices = [prices[index] for index in ordinary]
+    best = [ordinary[index] for index in _affordable_indices(ordinary_prices, count, search)]
+    for size in range(1, min(count, len(shared)) + 1):
+        for selected in combinations(shared, size):
+            ticket_cost = admission_total([[ranked[index] for index in selected]], request.visitor)
+            if not _within_budget(ticket_cost, search):
+                continue
+            extra = _affordable_indices(ordinary_prices, count - size, search, ticket_cost)
+            indices = sorted((*selected, *(ordinary[index] for index in extra)))
+            if (-len(indices), indices) < (-len(best), best):
+                best = indices
+    return [ranked[index] for index in best]
 
 
 def _affordable_order(records, price_range, price_unit, price_level):
@@ -297,6 +323,8 @@ def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRe
     local_attractions = [place for place in catalogue.attractions if place.destination == request.destination]
     if "attractions" in request.sections:
         search = request.searches.get("attractions", PlaceSearch())
+        same_day = request.same_day_visits and request.days is None
+        shared_budget = same_day and request.admission_total and request.visitor == "foreign"
         kind = request.kind or requested_attraction_kind(search.query)
         activity = request.activity or ("quiet setting" if re.search(rf"\b(?:{QUIET})\b", search.query, re.I) else "")
         start, end = request.start_minute, request.end_minute
@@ -360,9 +388,12 @@ def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRe
         ]
         if not request.wants_plan and collection_lookup(search.query):
             eligible = [place for place in eligible if collection_match(search.query, place.description)]
-        candidates = _budget_candidates(
-            result, "attractions", eligible, search, lambda place: (admission(place, request.visitor),) * 2,
-        )
+        def price_range(place):
+            price = (admission_total([[place]], request.visitor)
+                     if shared_budget and shared_pass(place) else admission(place, request.visitor))
+            return price, price
+
+        candidates = _budget_candidates(result, "attractions", eligible, search, price_range)
         result.candidates["attractions"] = candidates
         topic = re.search(r"\babout\s+(.+)", search.query, re.I) if kind else None
         rank_query = re.sub(r"(?:\s+(?:in|please|instead))+$", "", topic[1], flags=re.I) if topic else search.query
@@ -439,18 +470,19 @@ def recommend_trip(catalogue: Catalogue, ranker: SemanticRanker, request: TripRe
                 if previous_attractions and any(place not in previous_attractions for place in selected):
                     result.notes.append("The itinerary shows feasible alternatives for omitted stops.")
         elif request.admission_total and search.budget is not None:
-            # Without visit days, price each visit separately to avoid assuming a pass discount.
-            result.attractions = _select_with_total_limit(places, request, search)
+            result.attractions = _select_with_total_limit(places, request, search, same_day=shared_budget)
         else:
             result.attractions = select_places(request, places)
         if result.attractions:
             for visitor in (request.visitor,) if request.visitor else ("local", "foreign"):
-                result.admission_totals[visitor] = (
-                    admission_total(groups, visitor) if result.plan is not None
-                    else listed_admissions(result.attractions, visitor)
-                )
-                if result.plan is None and visitor == "foreign" and any(shared_pass(place) for place in result.attractions):
-                    result.same_day_admission[visitor] = admission_total([result.attractions], visitor)
+                if result.plan is not None:
+                    result.admission_totals[visitor] = admission_total(groups, visitor)
+                elif same_day:
+                    result.admission_totals[visitor] = admission_total([result.attractions], visitor)
+                else:
+                    result.admission_totals[visitor] = listed_admissions(result.attractions, visitor)
+                    if visitor == "foreign" and any(shared_pass(place) for place in result.attractions):
+                        result.same_day_admission[visitor] = admission_total([result.attractions], visitor)
         if request.stops and len(result.attractions) < request.stops:
             limit = f" I show up to {MAX_ATTRACTION_STOPS} requested attractions per reply." if request.stops > MAX_ATTRACTION_STOPS else ""
             adjustment = (

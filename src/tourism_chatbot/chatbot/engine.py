@@ -26,6 +26,13 @@ NUMBERS = {
 NUMBER = r"-?\d+(?:\.\d+)?|" + "|".join(NUMBERS)
 MAX_ATTRACTION_STOPS = 14
 DAYS = re.compile(rf"(?<![\w.])({NUMBER})(?:\s+|-)days?\b", re.I)
+SAME_DAY_VISITS = re.compile(
+    rf"\b(?:(?:to\s+)?visit\s+)?(?:all\s+(?:(?:{NUMBER})\s+)?)?"
+    r"(?:(?:on|in|within)\s+)?(?:the\s+)?same[- ]day\b", re.I,
+)
+SEPARATE_VISIT_DAYS = re.compile(
+    r"\b(?:(?:on\s+)?(?:different|separate)\s+days|not\s+(?:on\s+)?the\s+same\s+day)\b", re.I,
+)
 NIGHTS = re.compile(rf"(?<![\w.])({NUMBER})(?:\s+|-)nights?\b(?![ -]+(?:markets?|shows?|activities|clubs?))", re.I)
 SECTION_COUNT = re.compile(
     rf"(?<![\w.$])({NUMBER})\s+(?!(?:days?|nights?|hours?|minutes?|stars?|USD|guests?)\b)(?:(?:[a-z]+[ -]){{0,3}})?"
@@ -287,6 +294,7 @@ class TripRequest:
     trip_revision: int = 0
     section_destinations: dict[str, str] = field(default_factory=dict)
     nights: int | None = None
+    same_day_visits: bool = False
 
 
 def optional_follow_up(request: TripRequest, result_sections: tuple[str, ...]) -> str:
@@ -684,7 +692,8 @@ def update_request(
                     GENERAL_SIGHTS.search(message) or ACTIVITY_REQUEST.search(message)
                 ))
             )
-            and not (FOLLOW_UP.search(message) or KEEP_BUDGET.search(message) or re.search(r"\b(?:still|again|same)\b", message, re.I))
+            and not (FOLLOW_UP.search(message) or KEEP_BUDGET.search(message)
+                     or re.search(r"\b(?:still|again|same)\b", SAME_DAY_VISITS.sub("", message), re.I))
             and (section != "food" or PRICE.search(message)
                  or any(re.search(rf"\b(?:{pattern})\b", message, re.I) for pattern in CUISINE_TYPES.values()))
         )
@@ -699,7 +708,7 @@ def update_request(
                     admission_total=False, highlights=False, semantic_focus="", visit_minutes=None,
                     visit_length="", pace="balanced", light_last_day=False, reserve_break=False,
                     excluded_categories=(), excluded_places=(), excluded_activities=(),
-                    activity="", time_label="", approximate_duration=False,
+                    activity="", time_label="", approximate_duration=False, same_day_visits=False,
                 )
     weekend = bool(WEEKEND.search(message))
     pace = PACE.search(message)
@@ -848,7 +857,8 @@ def update_request(
             r"\b(?:(?:i am|i['’]m|we are|we['’]re)\s+(?:an?\s+)?)?"
             + re.escape(visitor[0]) + r"\b\.?", " ", interest, flags=re.I,
         )
-    for pattern in (destination_pattern, DATE, DAY_PART, WEEKDAY, DAYS, DURATION, APPROXIMATE_DURATION,
+    for pattern in (destination_pattern, DATE, DAY_PART, WEEKDAY, SEPARATE_VISIT_DAYS, SAME_DAY_VISITS,
+                    DAYS, DURATION, APPROXIMATE_DURATION,
                     CLOCK, PER_ATTRACTION, PACE, WEEKEND, NIGHTS, STAY_TOTAL):
         interest = pattern.sub(" ", interest)
     if trip_command or plan_breaks or pace:
@@ -1090,6 +1100,10 @@ def update_request(
         request.days = 1
     if "attractions" in selected or clear_count:
         request.stops = stops
+    if clear_time or ("attractions" in selected and (SEPARATE_VISIT_DAYS.search(message) or days)):
+        request.same_day_visits = False
+    elif "attractions" in selected and SAME_DAY_VISITS.search(message):
+        request.same_day_visits = True
     request.wants_plan = bool(
         (planning and "attractions" in selected and not timed_shortlist)
         or request.days or (request.wants_plan and not clear_time)
